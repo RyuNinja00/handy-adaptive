@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.15.0.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.16.0.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -658,6 +658,16 @@ In Marinara, she can show you pictures she makes, drawn by an image model you've
    - **Picture style**: for example *photorealistic amateur smartphone photo* or *anime illustration*.
    - **At least this many seconds between pictures**: 60 by default, so pictures don't pile up (each one costs a generation).
    - **Test picture** draws a harmless test image to check the connection.
+
+**Using ComfyUI on your own PC (free)**
+
+If you've set up ComfyUI with the Chroma Likeness setup (`docs/LOCAL-COMFYUI.md` in the chroma-likeness repository), Handy uses the same ComfyUI. You don't need a Marinara connection for it.
+
+1. Under **Image connection**, pick **ComfyUI on your PC (local, free)**. Leave **For keeping a woman the same** on *Same as above*.
+2. Leave **ComfyUI address** empty if ComfyUI runs on the same computer as Marinara. Otherwise, enter the address the setup showed you, for example `http://100.101.102.103:8188`.
+3. Press **Check ComfyUI**. It should say *FLUX.2 Klein ready*.
+
+FLUX.2 Klein draws new pictures in a few seconds. Once you ❤ a picture, it draws her later pictures from that one, sent as its reference image 1, so she keeps her face, hair and body. If Klein isn't set up yet, an SDXL model such as Lustify still draws new pictures, from her look alone, and the panel says so.
 
 **Using Venice**
 

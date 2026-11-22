@@ -1,4 +1,4 @@
-// Handy Adaptive v0.15.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
+// Handy Adaptive v0.16.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
 // (index.js, synth.js and charstyle.js unmodified + marinara/st-compat.js). Generated: do not edit.
 
 // ---- Marinara-managed timers: disabling the extension clears them all
@@ -513,6 +513,160 @@ const venice = {
     },
 };
 const REF_LINE = /^Keep the woman from the reference pictures?[^.]*\.[^.]*as described\.\s*/;
+// ComfyUI on your own PC, called directly from this page (like Venice above). Kept in step with Chroma Likeness
+// (RyuNinja00/chroma-likeness, extension.js): same address, same FLUX.2 Klein graph, same model files, so one
+// ComfyUI set up by that project's setup script serves both extensions. FLUX.2 Klein 9B draws new pictures and,
+// with the picture he ❤ as reference image 1, keeps a woman the same. Without Klein, an SDXL checkpoint (Lustify)
+// draws new pictures from her look alone. ComfyUI must run with --listen --enable-cors-header (the setup's
+// "Start ComfyUI for Likeness" shortcut does). Only pictures she drew and he ❤ are ever sent as references.
+const LOCAL_COMFY = 'comfyui';
+const comfy = {
+    guess: () => (/^https?:$/.test(location.protocol) && location.hostname ? `${location.protocol}//${location.hostname}:8188` : 'http://127.0.0.1:8188'),
+    address() {
+        let a = String(extensionSettings[MODULE].comfyUrl || '').trim().replace(/\/+$/, '');
+        if (a && !/^https?:\/\//i.test(a)) a = `http://${a}`;
+        return a || this.guess();
+    },
+    unreachable(a) {
+        if (location.protocol === 'https:' && /^http:/i.test(a)) return `this Marinara page is opened over https, so the browser blocks ComfyUI's plain http address (${a}): open Marinara with its http:// address (for example the Tailscale IP), or serve ComfyUI over https too`;
+        return `couldn't reach ComfyUI at ${a}: start it with the “Start ComfyUI for Likeness” shortcut (or with --listen --enable-cors-header) and check that this address opens ComfyUI on this device`;
+    },
+    async json(path, opts = {}) {
+        const a = this.address();
+        let r;
+        try { r = await nativeFetch.call(window, a + path, { cache: 'no-store', credentials: 'omit', ...opts }); } catch { throw new Error(this.unreachable(a)); }
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) { const e = new Error(this.why(body) || `ComfyUI answered HTTP ${r.status}`); e.body = body; throw e; }
+        return body;
+    },
+    combo: (spec) => (Array.isArray(spec?.[0]) ? spec[0] : Array.isArray(spec?.[1]?.options) ? spec[1].options : []),
+    cat: null,
+    async catalog(force = false) {
+        if (this.cat && !force && this.cat.address === this.address() && Date.now() - this.cat.at < 60000) return this.cat;
+        const get = async (node, field) => this.combo((await this.json(`/object_info/${node}`).catch(() => null))?.[node]?.input?.required?.[field]);
+        const ckpts = await get('CheckpointLoaderSimple', 'ckpt_name');   // throws "couldn't reach" first if ComfyUI is down
+        const klein = (await get('UNETLoader', 'unet_name')).filter((n) => /klein|flux[-_.]?2/i.test(n));
+        const encoders = await get('CLIPLoader', 'clip_name'), vaes = await get('VAELoader', 'vae_name');
+        const encoder = encoders.find((n) => /qwen[-_]?3[-_]?8b/i.test(n) && /fp8/i.test(n)) || encoders.find((n) => /qwen[-_]?3[-_]?8b/i.test(n)) || '';
+        const vae = vaes.find((n) => /flux2[-_]?vae/i.test(n)) || vaes.find((n) => /full[-_]encoder[-_]small[-_]decoder|flux[-_]?2.*vae/i.test(n)) || '';
+        let nodes = false;
+        if (klein.length) nodes = (await Promise.all(['ReferenceLatent', 'EmptyFlux2LatentImage', 'Flux2Scheduler'].map((c) => this.json(`/object_info/${c}`).then((x) => Boolean(x?.[c])).catch(() => false)))).every(Boolean);
+        const kleinReady = Boolean(klein.length && encoder && vae && nodes);
+        const sdxl = [...ckpts].sort((a, b) => (/lustify/i.test(b) ? 1 : 0) - (/lustify/i.test(a) ? 1 : 0))[0] || '';
+        this.cat = { address: this.address(), at: Date.now(), klein: kleinReady ? klein[0] : '', kleinFound: klein[0] || '', encoder, vae, nodes, sdxl };
+        return this.cat;
+    },
+    problem(c) {
+        if (!c.kleinFound) return 'no FLUX.2 Klein model in ComfyUI/models/diffusion_models';
+        if (!c.nodes) return 'this ComfyUI is too old for FLUX.2 Klein (update it)';
+        if (!c.encoder) return 'the text encoder qwen_3_8b_fp8mixed.safetensors is missing from ComfyUI/models/text_encoders';
+        if (!c.vae) return 'the VAE flux2-vae.safetensors is missing from ComfyUI/models/vae';
+        return '';
+    },
+    why(body) {
+        const text = JSON.stringify(body || {});
+        if (/out of memory|OutOfMemory/i.test(text)) return 'ComfyUI ran out of graphics memory: close other programs using the GPU and try again';
+        if (/(unet_name|clip_name|vae_name|ckpt_name)/.test(text) && /not in list|value_not_in_list/i.test(text)) return 'ComfyUI can’t find a model file: run the setup again, restart ComfyUI and press ↻';
+        if (/ReferenceLatent|EmptyFlux2LatentImage|Flux2Scheduler/.test(text) && /not found|does not exist/i.test(text)) return 'this ComfyUI is too old for FLUX.2 Klein: update it and restart';
+        const nodeErrs = Object.values(body?.node_errors || {}).flatMap((n) => (n.errors || []).map((e) => e.details || e.message));
+        return [body?.error?.message || body?.exception_message || (typeof body?.error === 'string' ? body.error : ''), ...nodeErrs].filter(Boolean).join(' · ').slice(0, 300);
+    },
+    async upload(dataUrl) {
+        const comma = dataUrl.indexOf(','), mime = (/^data:([^;]+)/.exec(dataUrl) || [])[1] || 'image/png';
+        const bytes = Uint8Array.from(atob(dataUrl.slice(comma + 1)), (ch) => ch.charCodeAt(0));
+        const fd = new FormData();
+        // named by content, so the same ❤ picture overwrites one file instead of piling up in ComfyUI's input folder
+        let h = 2166136261;
+        for (let i = 0; i < bytes.length; i += 7) h = Math.imul(h ^ bytes[i], 16777619) >>> 0;
+        fd.append('image', new File([bytes], `handy-${h.toString(36)}-${bytes.length.toString(36)}.${IMG_EXT[mime] || 'png'}`, { type: mime }));
+        fd.append('subfolder', 'likeness'); fd.append('overwrite', 'true');
+        const r = await this.json('/upload/image', { method: 'POST', body: fd });
+        if (!r?.name) throw new Error('ComfyUI did not accept the reference picture');
+        return (r.subfolder ? `${r.subfolder}/` : '') + r.name;
+    },
+    // Same graph as Chroma Likeness's kleinGraph(): core ComfyUI nodes only.
+    kleinGraph({ unet, encoder, vae, positive, width, height, seed, steps, cfg, refs = [] }) {
+        const g = {}, at = (id, class_type, inputs) => { g[id] = { class_type, inputs }; return id; };
+        at('1', 'UNETLoader', { unet_name: unet, weight_dtype: 'default' });
+        let model = ['1', 0];
+        if (/[-_.]kv[-_.]/i.test(unet)) model = [at('15', 'FluxKVCache', { model }), 0];
+        at('2', 'CLIPLoader', { clip_name: encoder, type: 'flux2', device: 'default' });
+        at('3', 'VAELoader', { vae_name: vae });
+        at('4', 'CLIPTextEncode', { text: positive, clip: ['2', 0] });
+        at('5', 'ConditioningZeroOut', { conditioning: ['4', 0] });
+        let pos = ['4', 0], neg = ['5', 0];
+        refs.forEach((name, i) => {
+            const n = 20 + i * 10;
+            at(String(n), 'LoadImage', { image: name });
+            at(String(n + 1), 'ImageScaleToTotalPixels', { image: [String(n), 0], upscale_method: 'lanczos', megapixels: 1, resolution_steps: 1 });
+            at(String(n + 2), 'VAEEncode', { pixels: [String(n + 1), 0], vae: ['3', 0] });
+            pos = [at(String(n + 3), 'ReferenceLatent', { conditioning: pos, latent: [String(n + 2), 0] }), 0];
+            neg = [at(String(n + 4), 'ReferenceLatent', { conditioning: neg, latent: [String(n + 2), 0] }), 0];
+        });
+        at('6', 'EmptyFlux2LatentImage', { width, height, batch_size: 1 });
+        at('7', 'Flux2Scheduler', { steps, width, height });
+        at('8', 'KSamplerSelect', { sampler_name: 'euler' });
+        at('9', 'RandomNoise', { noise_seed: seed });
+        at('10', 'CFGGuider', { model, positive: pos, negative: neg, cfg });
+        at('11', 'SamplerCustomAdvanced', { noise: ['9', 0], guider: ['10', 0], sampler: ['8', 0], sigmas: ['7', 0], latent_image: ['6', 0] });
+        at('12', 'VAEDecode', { samples: ['11', 0], vae: ['3', 0] });
+        at('13', 'PreviewImage', { images: ['12', 0] });
+        return g;
+    },
+    // Lustify (SDXL) text-to-image, with the Lustify page's settings (DMD2 files get the fast ones).
+    sdxlGraph({ ckpt, positive, negative, width, height, seed }) {
+        const fast = /dmd|lcm/i.test(ckpt);
+        return {
+            1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
+            2: { class_type: 'CLIPTextEncode', inputs: { text: positive, clip: ['1', 1] } },
+            3: { class_type: 'CLIPTextEncode', inputs: { text: negative, clip: ['1', 1] } },
+            4: { class_type: 'EmptyLatentImage', inputs: { width, height, batch_size: 1 } },
+            5: { class_type: 'KSampler', inputs: { model: ['1', 0], seed, steps: fast ? 8 : 30, cfg: fast ? 1 : 3.5, sampler_name: fast ? 'lcm' : 'dpmpp_2m_sde', scheduler: fast ? 'exponential' : 'karras', positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0], denoise: 1 } },
+            8: { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
+            9: { class_type: 'PreviewImage', inputs: { images: ['8', 0] } },
+        };
+    },
+    async run(graph) {
+        const queued = await this.json('/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: graph, client_id: 'handy-adaptive' }) });
+        const id = queued?.prompt_id;
+        if (!id) throw new Error(this.why(queued) || 'ComfyUI refused the job');
+        const started = Date.now();
+        for (;;) {
+            await new Promise((ok) => setTimeout(ok, 1200));
+            if (Date.now() - started > 600000) throw new Error('ComfyUI is still working after 10 minutes; check its window for errors');
+            let h;
+            try { h = await this.json(`/history/${enc(id)}`); } catch (e) { if (/couldn't reach/.test(e.message)) continue; throw e; }
+            const job = h?.[id];
+            if (!job) continue;
+            if (job.status?.status_str === 'error') throw new Error(this.why((job.status.messages || []).find(([k]) => k === 'execution_error')?.[1] || {}) || 'ComfyUI stopped with an error');
+            const img = Object.values(job.outputs || {}).flatMap((o) => o.images || [])[0];
+            if (!img) { if (job.status?.completed) throw new Error('ComfyUI finished but returned no picture'); continue; }
+            const q = new URLSearchParams({ filename: img.filename, subfolder: img.subfolder || '', type: img.type || 'temp' });
+            const r = await nativeFetch.call(window, `${this.address()}/view?${q}`, { cache: 'no-store', credentials: 'omit' });
+            const blob = await r.blob();
+            if (!r.ok || !/^image\//.test(blob.type)) throw new Error('ComfyUI returned no picture');
+            return blobToDataUrl(blob);
+        }
+    },
+    // → { dataUrl, connection, usedReferences, warning? }. references: data URLs, newest last.
+    async generate({ prompt, negativePrompt = '', references = [], width = 832, height = 1216 }) {
+        const c = await this.catalog();
+        const w = Math.round(width / 16) * 16, h = Math.round(height / 16) * 16, seed = Math.floor(Math.random() * 2 ** 32);
+        if (c.klein) {
+            const refs = [];
+            for (const r of references.slice(-3)) refs.push(await this.upload(r));
+            const text = refs.length ? `Image${refs.length > 1 ? 's 1 to ' + refs.length : ' 1'} show${refs.length > 1 ? '' : 's'} the woman to keep. ${prompt}` : prompt;
+            const dataUrl = await this.run(this.kleinGraph({ unet: c.klein, encoder: c.encoder, vae: c.vae, positive: text, width: w, height: h, seed, steps: 4, cfg: refs.length ? 2 : 1, refs }));
+            return { dataUrl, connection: `ComfyUI (${c.klein.replace(/\.(safetensors|gguf)$/i, '')})`, usedReferences: refs.length };
+        }
+        if (!c.sdxl) throw new Error(`ComfyUI has no model to draw with: ${this.problem(c)}. Run the setup from the Chroma Likeness guide, restart ComfyUI and press ↻`);
+        const positive = references.length ? String(prompt).replace(REF_LINE, '') : prompt;
+        const dataUrl = await this.run(this.sdxlGraph({ ckpt: c.sdxl, positive, negative: negativePrompt, width: w, height: h, seed }));
+        return { dataUrl, connection: `ComfyUI (${c.sdxl.replace(/\.(safetensors|ckpt)$/i, '')})`, usedReferences: 0,
+            ...(references.length ? { warning: `ComfyUI can’t keep her the same yet (${this.problem(c)}), so this one was drawn from her look alone.` } : {}) };
+    },
+};
+
 // Live previews under a message, until Marinara renders the saved attachment itself.
 const previews = {
     list: new Map(),   // url -> element
@@ -544,13 +698,28 @@ const previews = {
 };
 const imageHost = {
     available: () => true,
-    connections: imageConnections,
+    // Marinara's image connections, plus ComfyUI on this PC (called directly, see `comfy` above).
+    async connections() {
+        const list = await imageConnections().catch((e) => { if (extensionSettings[MODULE].imageConnection === LOCAL_COMFY || extensionSettings[MODULE].imageEditConnection === LOCAL_COMFY) return []; throw e; });
+        return [...list, { id: LOCAL_COMFY, name: 'ComfyUI on your PC (local, free)', model: 'FLUX.2 Klein, or Lustify', edit: false, local: true }];
+    },
+    comfyCheck: async () => { const c = await comfy.catalog(true); return { ...c, problem: comfy.problem(c), address: comfy.address() }; },
     toDataUrl,
     veniceTest: () => venice.test(),
     // → { dataUrl, connection, usedReferences, warning? }. references: picture URLs or data URLs of the same
     // woman (pictures he liked), oldest first.
     async generate({ prompt, negativePrompt = '', references = [], width = 832, height = 1216, chatId = scene.chatId }) {
         const s = extensionSettings[MODULE];
+        // ComfyUI on this PC: for new pictures when chosen above, and for pictures from her ❤ picture when chosen
+        // for keeping a woman the same (or "Same as above" with ComfyUI above).
+        const comfyEdit = s.imageEditConnection === LOCAL_COMFY || (!s.imageEditConnection && s.imageConnection === LOCAL_COMFY);
+        if (references.length ? comfyEdit : s.imageConnection === LOCAL_COMFY) {
+            const refs = [];
+            for (const r of references.slice(-3)) { try { refs.push(await toDataUrl(r)); } catch (e) { console.warn('[Handy] reference skipped', e); } }
+            const out = await comfy.generate({ prompt: refs.length ? prompt : String(prompt).replace(REF_LINE, ''), negativePrompt, references: refs, width, height });
+            if (references.length && !refs.length) out.warning = 'Her saved reference could not be read. This picture uses her written look.';
+            return out;
+        }
         if (references.length > 0 && s.imageEditConnection === VENICE_EDIT) {
             try {
                 const image = await toDataUrl(references[references.length - 1]);
@@ -559,7 +728,7 @@ const imageHost = {
             } catch (e) {
                 // she still gets a picture: drawn by the usual connection, from her look alone
                 console.warn('[Handy] Venice edit failed, drawing without the reference', e);
-                const out = await this.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, references: [], width, height, chatId });
+                const out = s.imageConnection === LOCAL_COMFY ? await comfy.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, width, height }) : await this.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, references: [], width, height, chatId });
                 return { ...out, warning: `Venice editing failed (${e.message}), so this one was drawn without her ❤ picture.` };
             }
         }
@@ -568,7 +737,7 @@ const imageHost = {
         const warning = references.length && !refs.length ? 'Her saved reference could not be read. This picture uses her written look.' : '';
         if (warning) prompt = String(prompt).replace(REF_LINE, '');
         const useEdit = refs.length > 0 && s.imageEditConnection && s.imageEditConnection !== VENICE_EDIT;
-        const { conn, note } = await resolveImageConnection(useEdit ? s.imageEditConnection : s.imageConnection, chatId, refs.length > 0);
+        const { conn, note } = await resolveImageConnection(useEdit ? s.imageEditConnection : s.imageConnection === LOCAL_COMFY ? '' : s.imageConnection, chatId, refs.length > 0);
         const name = 'handy-picture';
         let out;
         try {
@@ -1363,6 +1532,7 @@ const DEFAULTS = {
     veniceKey: '',              // Venice API key, only for 'venice' above (Marinara's Venice service sends no reference pictures)
     veniceEditModel: 'qwen-edit-uncensored',
     veniceBase: 'https://api.venice.ai/api/v1',
+    comfyUrl: '',               // ComfyUI on your PC, for 'comfyui' above ('' = this page's host, port 8188)
     imageStyle: 'photorealistic amateur smartphone photo, natural light, sharp focus',
     imageGapSec: 60,            // at least this long between pictures
     storyStageMinutes: 8,       // story mode: minutes per stage (or 2 edges, whichever comes first)
@@ -2811,7 +2981,8 @@ const images = {
             let html = `New pictures work (${esc(out.connection)}).${out.note ? ` <i>${esc(out.note)}.</i>` : ''} <img class="handy-img-test" src="${out.dataUrl}" alt="test picture">`;
             $('#handy_img_status').html(html);
             // then the editing side, from that picture (Venice has its own test button)
-            if (S().imageEditConnection !== 'venice' && (await host.connections().catch(() => [])).some((c) => c.edit || c.id === S().imageEditConnection)) {
+            const comfyEdits = S().imageEditConnection === 'comfyui' || (!S().imageEditConnection && S().imageConnection === 'comfyui');
+            if (comfyEdits || (S().imageEditConnection !== 'venice' && (await host.connections().catch(() => [])).some((c) => c.edit || c.id === S().imageEditConnection))) {
                 $('#handy_img_status').append('<div>Checking the editing connection…</div>');
                 try {
                     const ed = await host.generate({ prompt: 'Keep the thong and the sheets exactly the same, but make the lace deep red.', negativePrompt: IMG_NEG, references: [out.dataUrl], width: 832, height: 832 });
@@ -2821,7 +2992,18 @@ const images = {
             }
         } catch (e) { $('#handy_img_status').text(`Failed: ${e.message}`); }
     },
-    veniceBox() { $('#handy_venice_box').toggle(S().imageEditConnection === 'venice'); },
+    veniceBox() { $('#handy_venice_box').toggle(S().imageEditConnection === 'venice'); $('#handy_comfy_box').toggle(S().imageConnection === 'comfyui' || S().imageEditConnection === 'comfyui'); },
+    async checkComfy() {
+        const host = this.host(); if (!host?.comfyCheck) return;
+        $('#handy_comfy_status').text('Checking ComfyUI…');
+        try {
+            const c = await host.comfyCheck();
+            $('#handy_comfy_status').text(c.klein
+                ? `ComfyUI at ${c.address}: FLUX.2 Klein ready (${c.klein}). New pictures and pictures from your ❤ are drawn with it.`
+                : c.sdxl ? `ComfyUI at ${c.address} works with ${c.sdxl}, but ${c.problem}: pictures from your ❤ are drawn from her look alone until FLUX.2 Klein is set up.`
+                : `ComfyUI at ${c.address} answers, but ${c.problem}. Run the setup, restart ComfyUI and check again.`);
+        } catch (e) { $('#handy_comfy_status').text(`Failed: ${e.message}`); }
+    },
     async testVenice() {
         const host = this.host(); if (!host?.veniceTest) return;
         $('#handy_venice_status').text('Asking Venice for a test edit…');
@@ -2838,13 +3020,14 @@ const images = {
         try { list = await host.connections(); } catch (e) { $('#handy_img_status').text(`Couldn't list image connections: ${e.message}`); }
         const opt = (c, cur) => `<option value="${escA(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}${c.model ? ` (${esc(c.model)})` : ''}${c.edit ? ' · editing model' : ''}</option>`;
         $('#handy_img_conn').html(`<option value="">This chat's image model (or Marinara's default)</option>` + list.map((c) => opt(c, S().imageConnection)).join(''));
+        if (!list.length && S().imageConnection) $('#handy_img_conn').val(S().imageConnection);
         const chosen = list.find((c) => c.id === S().imageConnection);
         if (chosen?.edit) $('#handy_img_status').text(`“${chosen.name}” is an editing model: it can only change an existing picture. Pick a text-to-image connection here, and choose “${chosen.name}” below for keeping a woman the same.`);
         else if (list.length && list.every((c) => c.edit)) $('#handy_img_status').text('All your image connections use editing models, which can only change an existing picture. Add one with a text-to-image model in Marinara (for SpicyAPI\'s MiniMax H3, its text-to-image model).');
         $('#handy_img_edit').html(`<option value="">Same as above</option>` + list.map((c) => opt(c, S().imageEditConnection)).join('')
             + `<option value="venice" ${S().imageEditConnection === 'venice' ? 'selected' : ''}>Venice directly (uncensored editing, needs a Venice API key)</option>`);
         this.veniceBox();
-        if (!list.length) $('#handy_img_status').text('No image connection in Marinara yet: add one under Connections → Image Generation.');
+        if (!list.some((c) => !c.local)) $('#handy_img_status').text('No image connection in Marinara yet: pick “ComfyUI on your PC” above, or add one under Connections → Image Generation.');
     },
 };
 
@@ -4630,6 +4813,11 @@ const ui = {
       <label class="checkbox_label"><input type="checkbox" id="handy_img_on"> Let her send pictures, drawn by Marinara's image generation</label>
       <label>Image connection <select id="handy_img_conn" class="text_pole"></select></label>
       <label title="Used once you ❤ a picture: later pictures of that woman are drawn from it. Pick an image-editing model here (for SpicyAPI's MiniMax H3, its edit model), or Venice directly.">For keeping a woman the same (from pictures you ❤) <select id="handy_img_edit" class="text_pole"></select></label>
+      <div id="handy_comfy_box">
+        <label title="The address this device uses to reach ComfyUI on your PC: usually the PC's Tailscale address and port 8188. Empty = the same computer as Marinara, port 8188.">ComfyUI address <input type="url" id="handy_comfy_url" class="text_pole" autocomplete="off" placeholder="same computer as Marinara, port 8188"></label>
+        <div class="flex-container"><div id="handy_comfy_check" class="menu_button">Check ComfyUI</div></div>
+        <div id="handy_comfy_status" class="handy-small">Pictures are drawn on your own PC, free. FLUX.2 Klein draws new pictures and keeps a woman the same from the picture you ❤ (only pictures she drew are ever sent). Set it up with the Chroma Likeness ComfyUI setup; both extensions share it.</div>
+      </div>
       <div id="handy_venice_box">
         <label title="Saved in this extension's settings in Marinara. Marinara's own Venice image service can't send the picture you ❤, so the extension calls Venice itself for these.">Venice API key <input type="password" id="handy_venice_key" class="text_pole" autocomplete="off" placeholder="from venice.ai/settings/api"></label>
         <label>Venice edit model <input type="text" id="handy_venice_model" class="text_pole" placeholder="qwen-edit-uncensored"></label>
@@ -4743,7 +4931,8 @@ const ui = {
         $('#handy_img_on').on('change', () => { ui.refresh(); updatePrompt(); });
         $('#handy_img_test').on('click', () => images.test());
         bind('#handy_venice_key', 'veniceKey'); bind('#handy_venice_model', 'veniceEditModel');
-        $('#handy_img_edit').on('change', () => images.veniceBox());
+        $('#handy_img_edit').on('change', () => images.veniceBox()); $('#handy_img_conn').on('change', () => images.veniceBox());
+        bind('#handy_comfy_url', 'comfyUrl'); $('#handy_comfy_check').on('click', () => images.checkComfy());
         $('#handy_venice_test').on('click', () => images.testVenice());
         $('#handy_img_reload').on('click', () => images.fillConnections());
         images.fillConnections(); bind('#handy_video_site', 'videoSite'); bind('#handy_game_min', 'gameMinEdges'); bind('#handy_pos_scale', 'posScale'); bind('#handy_story_min', 'storyStageMinutes');

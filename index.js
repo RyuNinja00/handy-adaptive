@@ -54,6 +54,7 @@ const DEFAULTS = {
     veniceKey: '',              // Venice API key, only for 'venice' above (Marinara's Venice service sends no reference pictures)
     veniceEditModel: 'qwen-edit-uncensored',
     veniceBase: 'https://api.venice.ai/api/v1',
+    comfyUrl: '',               // ComfyUI on your PC, for 'comfyui' above ('' = this page's host, port 8188)
     imageStyle: 'photorealistic amateur smartphone photo, natural light, sharp focus',
     imageGapSec: 60,            // at least this long between pictures
     storyStageMinutes: 8,       // story mode: minutes per stage (or 2 edges, whichever comes first)
@@ -1502,7 +1503,8 @@ const images = {
             let html = `New pictures work (${esc(out.connection)}).${out.note ? ` <i>${esc(out.note)}.</i>` : ''} <img class="handy-img-test" src="${out.dataUrl}" alt="test picture">`;
             $('#handy_img_status').html(html);
             // then the editing side, from that picture (Venice has its own test button)
-            if (S().imageEditConnection !== 'venice' && (await host.connections().catch(() => [])).some((c) => c.edit || c.id === S().imageEditConnection)) {
+            const comfyEdits = S().imageEditConnection === 'comfyui' || (!S().imageEditConnection && S().imageConnection === 'comfyui');
+            if (comfyEdits || (S().imageEditConnection !== 'venice' && (await host.connections().catch(() => [])).some((c) => c.edit || c.id === S().imageEditConnection))) {
                 $('#handy_img_status').append('<div>Checking the editing connection…</div>');
                 try {
                     const ed = await host.generate({ prompt: 'Keep the thong and the sheets exactly the same, but make the lace deep red.', negativePrompt: IMG_NEG, references: [out.dataUrl], width: 832, height: 832 });
@@ -1512,7 +1514,18 @@ const images = {
             }
         } catch (e) { $('#handy_img_status').text(`Failed: ${e.message}`); }
     },
-    veniceBox() { $('#handy_venice_box').toggle(S().imageEditConnection === 'venice'); },
+    veniceBox() { $('#handy_venice_box').toggle(S().imageEditConnection === 'venice'); $('#handy_comfy_box').toggle(S().imageConnection === 'comfyui' || S().imageEditConnection === 'comfyui'); },
+    async checkComfy() {
+        const host = this.host(); if (!host?.comfyCheck) return;
+        $('#handy_comfy_status').text('Checking ComfyUI…');
+        try {
+            const c = await host.comfyCheck();
+            $('#handy_comfy_status').text(c.klein
+                ? `ComfyUI at ${c.address}: FLUX.2 Klein ready (${c.klein}). New pictures and pictures from your ❤ are drawn with it.`
+                : c.sdxl ? `ComfyUI at ${c.address} works with ${c.sdxl}, but ${c.problem}: pictures from your ❤ are drawn from her look alone until FLUX.2 Klein is set up.`
+                : `ComfyUI at ${c.address} answers, but ${c.problem}. Run the setup, restart ComfyUI and check again.`);
+        } catch (e) { $('#handy_comfy_status').text(`Failed: ${e.message}`); }
+    },
     async testVenice() {
         const host = this.host(); if (!host?.veniceTest) return;
         $('#handy_venice_status').text('Asking Venice for a test edit…');
@@ -1529,13 +1542,14 @@ const images = {
         try { list = await host.connections(); } catch (e) { $('#handy_img_status').text(`Couldn't list image connections: ${e.message}`); }
         const opt = (c, cur) => `<option value="${escA(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}${c.model ? ` (${esc(c.model)})` : ''}${c.edit ? ' · editing model' : ''}</option>`;
         $('#handy_img_conn').html(`<option value="">This chat's image model (or Marinara's default)</option>` + list.map((c) => opt(c, S().imageConnection)).join(''));
+        if (!list.length && S().imageConnection) $('#handy_img_conn').val(S().imageConnection);
         const chosen = list.find((c) => c.id === S().imageConnection);
         if (chosen?.edit) $('#handy_img_status').text(`“${chosen.name}” is an editing model: it can only change an existing picture. Pick a text-to-image connection here, and choose “${chosen.name}” below for keeping a woman the same.`);
         else if (list.length && list.every((c) => c.edit)) $('#handy_img_status').text('All your image connections use editing models, which can only change an existing picture. Add one with a text-to-image model in Marinara (for SpicyAPI\'s MiniMax H3, its text-to-image model).');
         $('#handy_img_edit').html(`<option value="">Same as above</option>` + list.map((c) => opt(c, S().imageEditConnection)).join('')
             + `<option value="venice" ${S().imageEditConnection === 'venice' ? 'selected' : ''}>Venice directly (uncensored editing, needs a Venice API key)</option>`);
         this.veniceBox();
-        if (!list.length) $('#handy_img_status').text('No image connection in Marinara yet: add one under Connections → Image Generation.');
+        if (!list.some((c) => !c.local)) $('#handy_img_status').text('No image connection in Marinara yet: pick “ComfyUI on your PC” above, or add one under Connections → Image Generation.');
     },
 };
 
@@ -3321,6 +3335,11 @@ const ui = {
       <label class="checkbox_label"><input type="checkbox" id="handy_img_on"> Let her send pictures, drawn by Marinara's image generation</label>
       <label>Image connection <select id="handy_img_conn" class="text_pole"></select></label>
       <label title="Used once you ❤ a picture: later pictures of that woman are drawn from it. Pick an image-editing model here (for SpicyAPI's MiniMax H3, its edit model), or Venice directly.">For keeping a woman the same (from pictures you ❤) <select id="handy_img_edit" class="text_pole"></select></label>
+      <div id="handy_comfy_box">
+        <label title="The address this device uses to reach ComfyUI on your PC: usually the PC's Tailscale address and port 8188. Empty = the same computer as Marinara, port 8188.">ComfyUI address <input type="url" id="handy_comfy_url" class="text_pole" autocomplete="off" placeholder="same computer as Marinara, port 8188"></label>
+        <div class="flex-container"><div id="handy_comfy_check" class="menu_button">Check ComfyUI</div></div>
+        <div id="handy_comfy_status" class="handy-small">Pictures are drawn on your own PC, free. FLUX.2 Klein draws new pictures and keeps a woman the same from the picture you ❤ (only pictures she drew are ever sent). Set it up with the Chroma Likeness ComfyUI setup; both extensions share it.</div>
+      </div>
       <div id="handy_venice_box">
         <label title="Saved in this extension's settings in Marinara. Marinara's own Venice image service can't send the picture you ❤, so the extension calls Venice itself for these.">Venice API key <input type="password" id="handy_venice_key" class="text_pole" autocomplete="off" placeholder="from venice.ai/settings/api"></label>
         <label>Venice edit model <input type="text" id="handy_venice_model" class="text_pole" placeholder="qwen-edit-uncensored"></label>
@@ -3434,7 +3453,8 @@ const ui = {
         $('#handy_img_on').on('change', () => { ui.refresh(); updatePrompt(); });
         $('#handy_img_test').on('click', () => images.test());
         bind('#handy_venice_key', 'veniceKey'); bind('#handy_venice_model', 'veniceEditModel');
-        $('#handy_img_edit').on('change', () => images.veniceBox());
+        $('#handy_img_edit').on('change', () => images.veniceBox()); $('#handy_img_conn').on('change', () => images.veniceBox());
+        bind('#handy_comfy_url', 'comfyUrl'); $('#handy_comfy_check').on('click', () => images.checkComfy());
         $('#handy_venice_test').on('click', () => images.testVenice());
         $('#handy_img_reload').on('click', () => images.fillConnections());
         images.fillConnections(); bind('#handy_video_site', 'videoSite'); bind('#handy_game_min', 'gameMinEdges'); bind('#handy_pos_scale', 'posScale'); bind('#handy_story_min', 'storyStageMinutes');

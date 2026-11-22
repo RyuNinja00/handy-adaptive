@@ -904,6 +904,7 @@ try {
         assert.deepEqual(ve.body.images, [PNG], 'her ❤ picture is the base image, sent as plain base64');
         assert.match(ve.body.prompt, /Keep the woman from the reference picture exactly the same/);
         assert.match(ve.body.prompt, /Do not show: child, minor/, 'the negative prompt is folded in (multi-edit has none)');
+        assert.doesNotMatch(ve.body.prompt, /Do not show:[^.]*extra heads/, 'body faults are not named in the prompt'); assert.match(ve.body.prompt, /two hands with five fingers each/, 'anatomy is described positively instead');
         await waitFor(() => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'Venice picture attached to her message');
         // Venice failing: she still gets a picture, from the usual connection and her look alone
         state.veniceFail = 402; state.expectedVenice = 1; n = pics(); v = state.venice.length;
@@ -937,6 +938,7 @@ try {
         assert.equal(kinds.filter((k) => k === 'LoadImage').length, 1, 'her ❤ picture is reference image 1');
         assert.equal(kinds.filter((k) => k === 'ReferenceLatent').length, 2);
         assert.equal(kg['10'].inputs.cfg, 2); assert.equal(kg['7'].inputs.steps, 4);
+        assert.equal(kg['5'].class_type, 'CLIPTextEncode'); assert.match(kg['5'].inputs.text, /duplicate body/); assert.ok(kg['24'] && kg['24'].inputs.conditioning[0] === '5', 'the reference reaches the negative side too');
         assert.equal(kg['1'].inputs.unet_name, 'pornmaster_flux2_klein_9b_turbo_fp8.safetensors', 'the turbo file is used, not the base file listed before it');
         assert.match(kg['4'].inputs.text, /^Image 1 shows the woman to keep\. Keep the woman from the reference picture exactly the same/);
         assert.match(kg['4'].inputs.text, /adult woman \(25 or older\)/);
@@ -947,7 +949,10 @@ try {
         await new Promise((r) => setTimeout(r, 400));
         kg = comfyState.graphs.at(-1);
         assert.ok(!Object.values(kg).some((nd) => nd.class_type === 'LoadImage'), 'a new woman: no reference');
-        assert.equal(kg['10'].inputs.cfg, 1);
+        assert.equal(kg['10'].inputs.cfg, 1.3);
+        assert.equal(kg['5'].class_type, 'CLIPTextEncode', 'negative prompt encoded above CFG 1');
+        assert.match(kg['5'].inputs.text, /^extra heads, two heads/);
+        assert.match(kg['4'].inputs.text, /two hands with five fingers each, in natural proportions\.$/);
         // without Klein: Lustify draws from her look alone, and says so
         comfyState.klein = false; gN = comfyState.graphs.length;
         await pg.evaluate(() => 0); await new Promise((r) => setTimeout(r, 50));

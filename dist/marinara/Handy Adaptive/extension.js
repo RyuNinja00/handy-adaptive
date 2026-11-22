@@ -1,4 +1,4 @@
-// Handy Adaptive v0.16.1 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
+// Handy Adaptive v0.17.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
 // (index.js, synth.js and charstyle.js unmodified + marinara/st-compat.js). Generated: do not edit.
 
 // ---- Marinara-managed timers: disabling the extension clears them all
@@ -586,14 +586,16 @@ const comfy = {
         if (!r?.name) throw new Error('ComfyUI did not accept the reference picture');
         return (r.subfolder ? `${r.subfolder}/` : '') + r.name;
     },
-    // Same speed rules as Chroma Likeness's kleinSpeed() (its "Fast" setting): turbo/distilled 4 steps, CFG 1 for a new
+    // Same speed rules as Chroma Likeness's kleinSpeed() (its "Fast" setting): turbo/distilled 4 steps, CFG 1.3 for a new
     // picture and 2 from a reference (PornMaster's edit setting); an undistilled "base" file 24 steps, CFG 3.5.
     speed(unet, editing) {
         if (/base/i.test(unet) && !/turbo|distill/i.test(unet)) return { steps: 24, cfg: 3.5 };
-        return { steps: 4, cfg: editing ? 2 : 1 };
+        return { steps: 4, cfg: editing ? 2 : 1.3 };   // above CFG 1 the negative prompt counts (it's ignored at 1)
     },
+    // Black Forest Labs: describe what you want. So Klein also gets this positive anatomy line (same as Chroma Likeness).
+    anatomy: ' Each person has one head, one body, two arms, two legs and two hands with five fingers each, in natural proportions.',
     // Same graph as Chroma Likeness's kleinGraph(): core ComfyUI nodes only.
-    kleinGraph({ unet, encoder, vae, positive, width, height, seed, steps, cfg, refs = [] }) {
+    kleinGraph({ unet, encoder, vae, positive, negative = '', width, height, seed, steps, cfg, refs = [] }) {
         const g = {}, at = (id, class_type, inputs) => { g[id] = { class_type, inputs }; return id; };
         at('1', 'UNETLoader', { unet_name: unet, weight_dtype: 'default' });
         let model = ['1', 0];
@@ -601,7 +603,9 @@ const comfy = {
         at('2', 'CLIPLoader', { clip_name: encoder, type: 'flux2', device: 'default' });
         at('3', 'VAELoader', { vae_name: vae });
         at('4', 'CLIPTextEncode', { text: positive, clip: ['2', 0] });
-        at('5', 'ConditioningZeroOut', { conditioning: ['4', 0] });
+        // above CFG 1 the negative prompt counts, so encode it; at CFG 1 it would be ignored, so zero-out as the template does
+        if (cfg > 1 && negative) at('5', 'CLIPTextEncode', { text: negative, clip: ['2', 0] });
+        else at('5', 'ConditioningZeroOut', { conditioning: ['4', 0] });
         let pos = ['4', 0], neg = ['5', 0];
         refs.forEach((name, i) => {
             const n = 20 + i * 10;
@@ -665,12 +669,12 @@ const comfy = {
             for (const r of references.slice(-3)) refs.push(await this.upload(r));
             const text = refs.length ? `Image${refs.length > 1 ? 's 1 to ' + refs.length : ' 1'} show${refs.length > 1 ? '' : 's'} the woman to keep. ${prompt}` : prompt;
             const { steps, cfg } = this.speed(c.klein, refs.length > 0);
-            const dataUrl = await this.run(this.kleinGraph({ unet: c.klein, encoder: c.encoder, vae: c.vae, positive: text, width: w, height: h, seed, steps, cfg, refs }));
+            const dataUrl = await this.run(this.kleinGraph({ unet: c.klein, encoder: c.encoder, vae: c.vae, positive: text + this.anatomy, negative: negativePrompt, width: w, height: h, seed, steps, cfg, refs }));
             return { dataUrl, connection: `ComfyUI (${c.klein.replace(/\.(safetensors|gguf)$/i, '')})`, usedReferences: refs.length };
         }
         if (!c.sdxl) throw new Error(`ComfyUI has no model to draw with: ${this.problem(c)}. Run the setup from the Chroma Likeness guide, restart ComfyUI and press ↻`);
         const positive = references.length ? String(prompt).replace(REF_LINE, '') : prompt;
-        const dataUrl = await this.run(this.sdxlGraph({ ckpt: c.sdxl, positive, negative: negativePrompt, width: w, height: h, seed }));
+        const dataUrl = await this.run(this.sdxlGraph({ ckpt: c.sdxl, positive: /dmd|lcm/i.test(c.sdxl) ? positive + this.anatomy : positive, negative: negativePrompt, width: w, height: h, seed }));
         return { dataUrl, connection: `ComfyUI (${c.sdxl.replace(/\.(safetensors|ckpt)$/i, '')})`, usedReferences: 0,
             ...(references.length ? { warning: `ComfyUI can’t keep her the same yet (${this.problem(c)}), so this one was drawn from her look alone.` } : {}) };
     },
@@ -732,7 +736,10 @@ const imageHost = {
         if (references.length > 0 && s.imageEditConnection === VENICE_EDIT) {
             try {
                 const image = await toDataUrl(references[references.length - 1]);
-                const text = [prompt, negativePrompt ? `Do not show: ${negativePrompt}.` : ''].filter(Boolean).join(' ');   // multi-edit has no negative prompt
+                // multi-edit has no negative prompt. Naming body faults in the prompt can add them, so anatomy is described
+                // positively (comfy.anatomy) and only the other terms (minors, text) are folded in as "Do not show".
+                const keep = String(negativePrompt || '').split(',').map((x) => x.trim()).filter((x) => x && !/head|face|body|bodies|limb|arm|leg|hand|finger|anatom|proportion/i.test(x));
+                const text = [prompt + comfy.anatomy, keep.length ? `Do not show: ${keep.join(', ')}.` : ''].filter(Boolean).join(' ');
                 return await venice.edit({ prompt: text, image, width, height });
             } catch (e) {
                 // she still gets a picture: drawn by the usual connection, from her look alone
@@ -2782,7 +2789,8 @@ const videos = {
 // the first time), so she stays the same person. ❤ a picture on the panel and it becomes her reference: later
 // pictures of her are drawn FROM it (an image-editing model keeps her face and body), for the rest of the
 // session and, for a cast member, in later games too. Pictures are only ever of invented adult women.
-const IMG_NEG = 'child, minor, teenager, childlike body, young-looking face, school uniform, text, watermark, logo, extra limbs, deformed hands';
+// Anatomy first (extra heads, duplicate bodies, limbs, hands), then minors and clutter. Same anatomy terms as Chroma Likeness.
+const IMG_NEG = 'extra heads, two heads, extra faces, duplicate body, conjoined bodies, extra limbs, extra arms, extra legs, extra hands, extra fingers, missing fingers, fused fingers, deformed hands, distorted face, bad anatomy, unnatural proportions, child, minor, teenager, childlike body, young-looking face, school uniform, text, watermark, logo';
 const IMG_REAL = /\b(my|his|your|our)\s+(real\s+)?(wife|girlfriend|gf|ex|fianc\w*|coworkers?|colleagues?|boss|neighbou?rs?|friends?|classmates?|sister|mom|mother|cousin|aunt|step\w*)\b/i;
 function cleanImgText(t, max = 500) {
     return String(t || '').replace(/[<>"]/g, ' ').toLowerCase().replace(SEARCH_BLOCK, ' ').replace(/\s+([,.;])/g, '$1').replace(/\s+/g, ' ').trim().slice(0, max);

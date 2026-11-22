@@ -527,7 +527,10 @@ const comfy = {
         if (a && !/^https?:\/\//i.test(a)) a = `http://${a}`;
         return a || this.guess();
     },
-    unreachable(a) { return `couldn't reach ComfyUI at ${a}: start it with the “Start ComfyUI for Likeness” shortcut (or with --listen --enable-cors-header) and check that this address opens ComfyUI on this device`; },
+    unreachable(a) {
+        if (location.protocol === 'https:' && /^http:/i.test(a)) return `this Marinara page is opened over https, so the browser blocks ComfyUI's plain http address (${a}): open Marinara with its http:// address (for example the Tailscale IP), or serve ComfyUI over https too`;
+        return `couldn't reach ComfyUI at ${a}: start it with the “Start ComfyUI for Likeness” shortcut (or with --listen --enable-cors-header) and check that this address opens ComfyUI on this device`;
+    },
     async json(path, opts = {}) {
         const a = this.address();
         let r;
@@ -572,7 +575,10 @@ const comfy = {
         const comma = dataUrl.indexOf(','), mime = (/^data:([^;]+)/.exec(dataUrl) || [])[1] || 'image/png';
         const bytes = Uint8Array.from(atob(dataUrl.slice(comma + 1)), (ch) => ch.charCodeAt(0));
         const fd = new FormData();
-        fd.append('image', new File([bytes], `handy-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${IMG_EXT[mime] || 'png'}`, { type: mime }));
+        // named by content, so the same ❤ picture overwrites one file instead of piling up in ComfyUI's input folder
+        let h = 2166136261;
+        for (let i = 0; i < bytes.length; i += 7) h = Math.imul(h ^ bytes[i], 16777619) >>> 0;
+        fd.append('image', new File([bytes], `handy-${h.toString(36)}-${bytes.length.toString(36)}.${IMG_EXT[mime] || 'png'}`, { type: mime }));
         fd.append('subfolder', 'likeness'); fd.append('overwrite', 'true');
         const r = await this.json('/upload/image', { method: 'POST', body: fd });
         if (!r?.name) throw new Error('ComfyUI did not accept the reference picture');

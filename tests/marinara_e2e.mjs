@@ -229,6 +229,51 @@ const server = http.createServer(async (req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
+// A mock ComfyUI on "the PC": CORS like --enable-cors-header, node inputs checked against ComfyUI's own definitions.
+const comfyState = { klein: true, graphs: [], uploads: 0, history: {} };
+const COMFY_REQUIRED = {
+    UNETLoader: ['unet_name', 'weight_dtype'], CLIPLoader: ['clip_name', 'type', 'device'], VAELoader: ['vae_name'], CLIPTextEncode: ['text', 'clip'],
+    ConditioningZeroOut: ['conditioning'], LoadImage: ['image'], ImageScaleToTotalPixels: ['image', 'upscale_method', 'megapixels', 'resolution_steps'],
+    VAEEncode: ['pixels', 'vae'], ReferenceLatent: ['conditioning', 'latent'], EmptyFlux2LatentImage: ['width', 'height', 'batch_size'],
+    Flux2Scheduler: ['steps', 'width', 'height'], KSamplerSelect: ['sampler_name'], RandomNoise: ['noise_seed'], CFGGuider: ['model', 'positive', 'negative', 'cfg'],
+    SamplerCustomAdvanced: ['noise', 'guider', 'sampler', 'sigmas', 'latent_image'], VAEDecode: ['samples', 'vae'], PreviewImage: ['images'],
+    CheckpointLoaderSimple: ['ckpt_name'], EmptyLatentImage: ['width', 'height', 'batch_size'],
+    KSampler: ['model', 'seed', 'steps', 'cfg', 'sampler_name', 'scheduler', 'positive', 'negative', 'latent_image', 'denoise'],
+};
+const comfyServer = http.createServer(async (req, res) => {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS' };
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', ...cors }); res.end(JSON.stringify(obj)); };
+    let raw = Buffer.alloc(0); for await (const c of req) raw = Buffer.concat([raw, c]);
+    const p = new URL(req.url, 'http://x').pathname;
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    const combo = (node, field, list) => send(200, { [node]: { input: { required: { [field]: [list, {}] } } } });
+    if (p === '/object_info/CheckpointLoaderSimple') return combo('CheckpointLoaderSimple', 'ckpt_name', ['lustifySDXLNSFW_endgame.safetensors']);
+    if (p === '/object_info/UNETLoader') return combo('UNETLoader', 'unet_name', comfyState.klein ? ['pornmaster_flux2_klein_9b_turbo_v4_fp8.safetensors'] : []);
+    if (p === '/object_info/CLIPLoader') return combo('CLIPLoader', 'clip_name', ['qwen_3_8b_fp8mixed.safetensors']);
+    if (p === '/object_info/VAELoader') return combo('VAELoader', 'vae_name', ['flux2-vae.safetensors']);
+    if (/^\/object_info\/(ReferenceLatent|EmptyFlux2LatentImage|Flux2Scheduler)$/.test(p)) return send(200, { [p.split('/').pop()]: { input: {} } });
+    if (p === '/upload/image' && req.method === 'POST') { comfyState.uploads++; assert.match(raw.toString('latin1'), /name="subfolder"[\s\S]*likeness/); return send(200, { name: `handy-${comfyState.uploads}.png`, subfolder: 'likeness', type: 'input' }); }
+    if (p === '/prompt' && req.method === 'POST') {
+        const g = JSON.parse(raw.toString()).prompt; comfyState.graphs.push(g);
+        const errs = [];
+        for (const [id, n] of Object.entries(g)) {
+            const need = COMFY_REQUIRED[n.class_type];
+            if (!need) { errs.push(`${id}: unknown ${n.class_type}`); continue; }
+            for (const k of need) if (!(k in n.inputs)) errs.push(`${id} ${n.class_type}: missing ${k}`);
+            for (const v of Object.values(n.inputs)) if (Array.isArray(v) && typeof v[0] === 'string' && !g[v[0]]) errs.push(`${id}: link to missing ${v[0]}`);
+        }
+        if (errs.length) return send(400, { error: { message: 'Prompt outputs failed validation' }, node_errors: { x: { errors: errs.map((e) => ({ message: e })) } } });
+        const id = `p${comfyState.graphs.length}`; comfyState.history[id] = 0; return send(200, { prompt_id: id });
+    }
+    if (p.startsWith('/history/')) {
+        const id = p.split('/').pop(); if (++comfyState.history[id] < 2) return send(200, {});
+        return send(200, { [id]: { outputs: { 13: { images: [{ filename: 'ComfyUI_temp_1.png', subfolder: '', type: 'temp' }] } }, status: { status_str: 'success', completed: true } } });
+    }
+    if (p === '/view') { res.writeHead(200, { 'Content-Type': 'image/png', ...cors }); return res.end(Buffer.from(PNG, 'base64')); }
+    send(404, { error: 'unmocked ' + p });
+});
+await new Promise((r) => comfyServer.listen(0, '127.0.0.1', r));
+const comfyBase = `http://127.0.0.1:${comfyServer.address().port}`;
 // a returning user: key set, calibrated, session question off for the scripted part
 state.storage.settings = { connectionKey: 'KEY123', apiBase: `${base}/handy/v2`, veniceBase: `${base}/venice`, calibration: { base: 10, tip: 90, at: 'x' }, sessionCheck: false, readWpm: 0 };
 
@@ -755,8 +800,8 @@ try {
         const pics = () => state.pictures.length;
         const openSettings = async () => { if (!(await pg.isVisible('#handy-st-settings'))) await pg.click('#handy_settings_btn'); };
         await openSettings();
-        await waitFor(async () => (await pg.$$eval('#handy_img_conn option', (o) => o.length)) === 3, 'image connections listed');
-        assert.deepEqual(await pg.$$eval('#handy_img_edit option', (o) => o.map((x) => x.value)), ['', 'img1', 'img2', 'venice'], 'only image connections (and Venice directly) are offered');
+        await waitFor(async () => (await pg.$$eval('#handy_img_conn option', (o) => o.length)) === 4, 'image connections listed');
+        assert.deepEqual(await pg.$$eval('#handy_img_edit option', (o) => o.map((x) => x.value)), ['', 'img1', 'img2', 'comfyui', 'venice'], 'only image connections (ComfyUI on the PC and Venice directly) are offered');
         assert.equal(await pg.isVisible('#handy_img_none'), false);
         assert.match((await pg.$$eval('#handy_img_conn option', (o) => o.map((x) => x.textContent))).join('|'), /SpicyAPI edit \(minimax\/h3-image\/edit\) · editing model/, 'editing models are labelled');
         await pg.click('#handy_img_test');
@@ -872,6 +917,50 @@ try {
         state.veniceFail = 0;
         await openSettings(); await pg.selectOption('#handy_img_edit', 'img2'); await pg.click('#handy-st-settings .handy-st-close');
 
+        // ComfyUI on the PC: FLUX.2 Klein draws new pictures, and keeps Dana the same from the picture he ❤
+        await openSettings();
+        assert.equal(await pg.isVisible('#handy_comfy_box'), false, 'ComfyUI fields hidden until chosen');
+        await pg.selectOption('#handy_img_conn', 'comfyui'); await pg.selectOption('#handy_img_edit', '');
+        assert.equal(await pg.isVisible('#handy_comfy_box'), true);
+        await pg.fill('#handy_comfy_url', comfyBase); await pg.dispatchEvent('#handy_comfy_url', 'change');
+        await pg.click('#handy_comfy_check');
+        await waitFor(async () => /FLUX\.2 Klein ready \(pornmaster_flux2_klein_9b_turbo_v4_fp8\.safetensors\)/.test(await pg.textContent('#handy_comfy_status')), 'Klein found')
+            .catch(async (e) => { throw new Error(e.message + ': ' + await pg.textContent('#handy_comfy_status')); });
+        await pg.click('#handy-st-settings .handy-st-close');
+        await waitFor(() => state.storage.settings?.imageConnection === 'comfyui' && state.storage.settings?.comfyUrl === comfyBase, 'ComfyUI settings saved');
+        n = pics(); let gN = comfyState.graphs.length, upN = state.uploads.length;
+        await turn('Look. <handy act="handjob" her="Dana" img="lying on the bed in a silk robe"/>');
+        await waitFor(() => comfyState.graphs.length === gN + 1 && state.uploads.length === upN + 1, 'drawn on the PC and saved')
+            .catch(async (e) => { throw new Error(e.message + ' status=' + await pg.textContent('#handy_pic_status')); });
+        assert.equal(pics(), n, 'Marinara is not asked for this one');
+        let kg = comfyState.graphs.at(-1), kinds = Object.values(kg).map((nd) => nd.class_type);
+        assert.equal(kinds.filter((k) => k === 'LoadImage').length, 1, 'her ❤ picture is reference image 1');
+        assert.equal(kinds.filter((k) => k === 'ReferenceLatent').length, 2);
+        assert.equal(kg['10'].inputs.cfg, 2); assert.equal(kg['7'].inputs.steps, 4);
+        assert.match(kg['4'].inputs.text, /^Image 1 shows the woman to keep\. Keep the woman from the reference picture exactly the same/);
+        assert.match(kg['4'].inputs.text, /adult woman \(25 or older\)/);
+        await waitFor(() => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'ComfyUI picture attached to her message');
+        gN = comfyState.graphs.length; upN = state.uploads.length;
+        await turn('<handy act="handjob" her="Mia" look="black pixie cut, tall, 30s" img="stretching by a window"/>');
+        await waitFor(() => comfyState.graphs.length === gN + 1 && state.uploads.length === upN + 1, 'a new woman drawn on the PC and saved');
+        await new Promise((r) => setTimeout(r, 400));
+        kg = comfyState.graphs.at(-1);
+        assert.ok(!Object.values(kg).some((nd) => nd.class_type === 'LoadImage'), 'a new woman: no reference');
+        assert.equal(kg['10'].inputs.cfg, 1);
+        // without Klein: Lustify draws from her look alone, and says so
+        comfyState.klein = false; gN = comfyState.graphs.length;
+        await pg.evaluate(() => 0); await new Promise((r) => setTimeout(r, 50));
+        await openSettings(); await pg.click('#handy_comfy_check');
+        await waitFor(async () => /works with lustifySDXLNSFW_endgame\.safetensors, but no FLUX\.2 Klein model/.test(await pg.textContent('#handy_comfy_status')), 'Lustify only');
+        await pg.click('#handy-st-settings .handy-st-close');
+        await turn('<handy act="handjob" her="Dana" img="in a red dress"/>');
+        await waitFor(() => comfyState.graphs.length === gN + 1, 'Lustify picture').catch(async (e) => { throw new Error(e.message + ' status=' + await pg.textContent('#handy_pic_status') + ' graphs=' + (comfyState.graphs.length - gN) + ' pageErrors=' + JSON.stringify(pageErrors)); });
+        kg = comfyState.graphs.at(-1);
+        assert.equal(kg['1'].class_type, 'CheckpointLoaderSimple'); assert.doesNotMatch(kg['2'].inputs.text, /reference picture/);
+        await waitFor(async () => /can’t keep her the same yet/.test(await pg.textContent('#handy_pic_status')), 'Lustify fallback explained');
+        comfyState.klein = true;
+        await openSettings(); await pg.selectOption('#handy_img_conn', ''); await pg.selectOption('#handy_img_edit', 'img2'); await pg.click('#handy-st-settings .handy-st-close');
+
         // never real people
         n = pics();
         await turn('<handy act="handjob" her="Kate" look="looks just like my coworker" img="in the office"/>');
@@ -985,5 +1074,5 @@ try {
     process.exitCode = 1;
 } finally {
     await browser.close();
-    server.close();
+    server.close(); comfyServer.close();
 }

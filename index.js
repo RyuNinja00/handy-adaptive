@@ -1295,7 +1295,8 @@ const videos = {
 // the first time), so she stays the same person. ❤ a picture on the panel and it becomes her reference: later
 // pictures of her are drawn FROM it (an image-editing model keeps her face and body), for the rest of the
 // session and, for a cast member, in later games too. Pictures are only ever of invented adult women.
-const IMG_NEG = 'child, minor, teenager, childlike body, young-looking face, school uniform, text, watermark, logo, extra limbs, deformed hands';
+// Anatomy first (extra heads, duplicate bodies, limbs, hands), then minors and clutter. Same anatomy terms as Chroma Likeness.
+const IMG_NEG = 'extra heads, two heads, extra faces, duplicate body, conjoined bodies, extra limbs, extra arms, extra legs, extra hands, extra fingers, missing fingers, fused fingers, deformed hands, distorted face, bad anatomy, unnatural proportions, child, minor, teenager, childlike body, young-looking face, school uniform, text, watermark, logo';
 const IMG_REAL = /\b(my|his|your|our)\s+(real\s+)?(wife|girlfriend|gf|ex|fianc\w*|coworkers?|colleagues?|boss|neighbou?rs?|friends?|classmates?|sister|mom|mother|cousin|aunt|step\w*)\b/i;
 function cleanImgText(t, max = 500) {
     return String(t || '').replace(/[<>"]/g, ' ').toLowerCase().replace(SEARCH_BLOCK, ' ').replace(/\s+([,.;])/g, '$1').replace(/\s+/g, ' ').trim().slice(0, max);

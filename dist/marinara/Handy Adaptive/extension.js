@@ -1,4 +1,4 @@
-// Handy Adaptive v0.16.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
+// Handy Adaptive v0.16.1 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
 // (index.js, synth.js and charstyle.js unmodified + marinara/st-compat.js). Generated: do not edit.
 
 // ---- Marinara-managed timers: disabling the extension clears them all
@@ -545,7 +545,9 @@ const comfy = {
         if (this.cat && !force && this.cat.address === this.address() && Date.now() - this.cat.at < 60000) return this.cat;
         const get = async (node, field) => this.combo((await this.json(`/object_info/${node}`).catch(() => null))?.[node]?.input?.required?.[field]);
         const ckpts = await get('CheckpointLoaderSimple', 'ckpt_name');   // throws "couldn't reach" first if ComfyUI is down
-        const klein = (await get('UNETLoader', 'unet_name')).filter((n) => /klein|flux[-_.]?2/i.test(n));
+        // Distilled ("turbo") files first: an undistilled "base" file needs about 6× the steps (same order as Chroma Likeness).
+        const isBase = (n) => /base/i.test(n) && !/turbo|distill/i.test(n);
+        const klein = (await get('UNETLoader', 'unet_name')).filter((n) => /klein|flux[-_.]?2/i.test(n)).sort((a, b) => isBase(a) - isBase(b));
         const encoders = await get('CLIPLoader', 'clip_name'), vaes = await get('VAELoader', 'vae_name');
         const encoder = encoders.find((n) => /qwen[-_]?3[-_]?8b/i.test(n) && /fp8/i.test(n)) || encoders.find((n) => /qwen[-_]?3[-_]?8b/i.test(n)) || '';
         const vae = vaes.find((n) => /flux2[-_]?vae/i.test(n)) || vaes.find((n) => /full[-_]encoder[-_]small[-_]decoder|flux[-_]?2.*vae/i.test(n)) || '';
@@ -583,6 +585,12 @@ const comfy = {
         const r = await this.json('/upload/image', { method: 'POST', body: fd });
         if (!r?.name) throw new Error('ComfyUI did not accept the reference picture');
         return (r.subfolder ? `${r.subfolder}/` : '') + r.name;
+    },
+    // Same speed rules as Chroma Likeness's kleinSpeed() (its "Fast" setting): turbo/distilled 4 steps, CFG 1 for a new
+    // picture and 2 from a reference (PornMaster's edit setting); an undistilled "base" file 24 steps, CFG 3.5.
+    speed(unet, editing) {
+        if (/base/i.test(unet) && !/turbo|distill/i.test(unet)) return { steps: 24, cfg: 3.5 };
+        return { steps: 4, cfg: editing ? 2 : 1 };
     },
     // Same graph as Chroma Likeness's kleinGraph(): core ComfyUI nodes only.
     kleinGraph({ unet, encoder, vae, positive, width, height, seed, steps, cfg, refs = [] }) {
@@ -656,7 +664,8 @@ const comfy = {
             const refs = [];
             for (const r of references.slice(-3)) refs.push(await this.upload(r));
             const text = refs.length ? `Image${refs.length > 1 ? 's 1 to ' + refs.length : ' 1'} show${refs.length > 1 ? '' : 's'} the woman to keep. ${prompt}` : prompt;
-            const dataUrl = await this.run(this.kleinGraph({ unet: c.klein, encoder: c.encoder, vae: c.vae, positive: text, width: w, height: h, seed, steps: 4, cfg: refs.length ? 2 : 1, refs }));
+            const { steps, cfg } = this.speed(c.klein, refs.length > 0);
+            const dataUrl = await this.run(this.kleinGraph({ unet: c.klein, encoder: c.encoder, vae: c.vae, positive: text, width: w, height: h, seed, steps, cfg, refs }));
             return { dataUrl, connection: `ComfyUI (${c.klein.replace(/\.(safetensors|gguf)$/i, '')})`, usedReferences: refs.length };
         }
         if (!c.sdxl) throw new Error(`ComfyUI has no model to draw with: ${this.problem(c)}. Run the setup from the Chroma Likeness guide, restart ComfyUI and press ↻`);

@@ -248,7 +248,7 @@ const comfyServer = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
     const combo = (node, field, list) => send(200, { [node]: { input: { required: { [field]: [list, {}] } } } });
     if (p === '/object_info/CheckpointLoaderSimple') return combo('CheckpointLoaderSimple', 'ckpt_name', ['lustifySDXLNSFW_endgame.safetensors']);
-    if (p === '/object_info/UNETLoader') return combo('UNETLoader', 'unet_name', comfyState.klein ? ['pornmaster_flux2_klein_9b_turbo_v4_fp8.safetensors'] : []);
+    if (p === '/object_info/UNETLoader') return combo('UNETLoader', 'unet_name', comfyState.klein ? ['PornMaster_flux2_klein_9b_base_fp8_V4.safetensors', 'pornmaster_flux2_klein_9b_turbo_fp8.safetensors'] : []);
     if (p === '/object_info/CLIPLoader') return combo('CLIPLoader', 'clip_name', ['qwen_3_8b_fp8mixed.safetensors']);
     if (p === '/object_info/VAELoader') return combo('VAELoader', 'vae_name', ['flux2-vae.safetensors']);
     if (/^\/object_info\/(ReferenceLatent|EmptyFlux2LatentImage|Flux2Scheduler)$/.test(p)) return send(200, { [p.split('/').pop()]: { input: {} } });
@@ -924,7 +924,7 @@ try {
         assert.equal(await pg.isVisible('#handy_comfy_box'), true);
         await pg.fill('#handy_comfy_url', comfyBase); await pg.dispatchEvent('#handy_comfy_url', 'change');
         await pg.click('#handy_comfy_check');
-        await waitFor(async () => /FLUX\.2 Klein ready \(pornmaster_flux2_klein_9b_turbo_v4_fp8\.safetensors\)/.test(await pg.textContent('#handy_comfy_status')), 'Klein found')
+        await waitFor(async () => /FLUX\.2 Klein ready \(pornmaster_flux2_klein_9b_turbo_fp8\.safetensors\)/.test(await pg.textContent('#handy_comfy_status')), 'Klein found')
             .catch(async (e) => { throw new Error(e.message + ': ' + await pg.textContent('#handy_comfy_status')); });
         await pg.click('#handy-st-settings .handy-st-close');
         await waitFor(() => state.storage.settings?.imageConnection === 'comfyui' && state.storage.settings?.comfyUrl === comfyBase, 'ComfyUI settings saved');
@@ -937,6 +937,7 @@ try {
         assert.equal(kinds.filter((k) => k === 'LoadImage').length, 1, 'her ❤ picture is reference image 1');
         assert.equal(kinds.filter((k) => k === 'ReferenceLatent').length, 2);
         assert.equal(kg['10'].inputs.cfg, 2); assert.equal(kg['7'].inputs.steps, 4);
+        assert.equal(kg['1'].inputs.unet_name, 'pornmaster_flux2_klein_9b_turbo_fp8.safetensors', 'the turbo file is used, not the base file listed before it');
         assert.match(kg['4'].inputs.text, /^Image 1 shows the woman to keep\. Keep the woman from the reference picture exactly the same/);
         assert.match(kg['4'].inputs.text, /adult woman \(25 or older\)/);
         await waitFor(() => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'ComfyUI picture attached to her message');

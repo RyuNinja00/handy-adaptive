@@ -19,15 +19,18 @@ locally unless you point --vlm-url at a cloud service.
 """
 import argparse
 import base64
+import contextlib
 import csv
 import glob
 import hashlib
+import io
 import json
 import math
 import os
 import random
 import re
 import shutil
+import signal
 import tempfile
 import statistics as st
 import subprocess
@@ -39,8 +42,9 @@ import urllib.request
 
 # One place for your training, whichever way you run the trainer (guided mode or commands, from any folder)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_CACHE = os.path.join(ROOT, "handy_cache")
-DEFAULT_OUT = os.path.join(ROOT, "motion_library.json")
+# (HANDY_CACHE / HANDY_OUT let a Docker container keep both on a mounted volume)
+DEFAULT_CACHE = os.environ.get("HANDY_CACHE") or os.path.join(ROOT, "handy_cache")
+DEFAULT_OUT = os.environ.get("HANDY_OUT") or os.path.join(ROOT, "motion_library.json")
 
 # Built-in acts with starter descriptions. The vision model is given each act's description, so it judges
 # by meaning, not just the name. Your own acts and edits are saved in <training folder>/acts.json.
@@ -1774,6 +1778,233 @@ def wizard():
     print(f"and labels are kept in {cache}. (Labels can still be corrected later with: python trainer.py review)")
 
 
+# ----------------------------------------------------------------- auto: a whole library, every folder
+SKIP_DIRS = {"#recycle", "$recycle.bin", "lost+found", "system volume information"}
+
+
+def script_key(filename):
+    """'Scene 1.funscript' and 'Scene 1.mp4.funscript' both belong to the video 'Scene 1' (capitals ignored)."""
+    name = os.path.splitext(filename)[0]
+    if name.lower().endswith(VIDEO_EXT):
+        name = os.path.splitext(name)[0]
+    return name.casefold()
+
+
+def scan_pairs(roots):
+    """Find every video under `roots` (all sub-folders) and its script.
+    The script is the one with the same name: next to the video if there is one, otherwise anywhere else in the
+    searched folders (the nearest, if several). Returns (pairs, unpaired, folders); `unpaired` is a list of
+    (video, why) for videos with no script or with several equally near ones."""
+    videos, scripts, seen_dirs, seen_files, folders = [], {}, set(), set(), 0
+    for root in roots:
+        for dirpath, dirs, files in os.walk(root, followlinks=True):
+            real = os.path.realpath(dirpath)
+            if real in seen_dirs:               # a link back into a folder already searched
+                dirs[:] = []
+                continue
+            seen_dirs.add(real)
+            folders += 1
+            dirs[:] = sorted(d for d in dirs if not d.startswith((".", "@")) and d.lower() not in SKIP_DIRS)
+            for fn in sorted(files):
+                if fn.startswith("."):          # hidden files, and the ._name copies macOS leaves on network shares
+                    continue
+                path = os.path.join(dirpath, fn)
+                if os.path.realpath(path) in seen_files:
+                    continue
+                low = fn.lower()
+                if low.endswith(VIDEO_EXT):
+                    seen_files.add(os.path.realpath(path)); videos.append(path)
+                elif low.endswith(".funscript"):
+                    seen_files.add(os.path.realpath(path)); scripts.setdefault(script_key(fn), []).append(path)
+
+    def near(video, script):
+        try:
+            return len(os.path.commonpath([os.path.dirname(video), os.path.dirname(script)]).split(os.sep))
+        except ValueError:
+            return 0
+
+    pairs, unpaired = [], []
+    for v in videos:
+        cands = scripts.get(script_key(os.path.basename(v)), [])
+        if not cands:
+            unpaired.append((v, "no script with this name"))
+            continue
+        ranked = sorted(cands, key=lambda c: near(v, c), reverse=True)
+        if len(ranked) > 1 and near(v, ranked[0]) == near(v, ranked[1]):
+            unpaired.append((v, "several scripts with this name equally near: " + "; ".join(ranked[:3])))
+            continue
+        pairs.append((v, ranked[0]))
+    return pairs, unpaired, folders
+
+
+def trained_index(cache):
+    """{script fingerprint: (analysis path, finished?)} for everything trained so far, whatever the video is called now."""
+    idx = {}
+    for path in sorted(glob.glob(os.path.join(glob.escape(cache), "*.analysis.json"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                a = json.load(f)
+            fp, complete = stored_fingerprint(a), bool(a.get("complete"))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if fp not in idx or (complete and not idx[fp][1]):
+            idx[fp] = (path, complete)
+    return idx
+
+
+def pair_status(args, video, script, index):
+    """('done' | 'resume' | 'new' | 'bad', fingerprint) for one pair, without analysing anything.
+    done = already trained (finished); resume = stopped part-way; new = never trained; bad = unusable script.
+    A finished one is trained again only if you've saved a newer labels CSV for it since."""
+    try:
+        pts = load_funscript(script)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "bad", None
+    if len(pts) < 4:
+        return "bad", None
+    fp = fingerprint(extrema(pts))
+    if fp not in index:                         # recognised by what the script does, not by file name or folder
+        return "new", fp
+    path, complete = index[fp]
+    if not complete:
+        return "resume", fp
+    labels = [os.path.splitext(video)[0] + ".labels.csv",
+              os.path.join(args.cache, os.path.basename(path)[: -len(".analysis.json")] + ".labels.csv")]
+    if any(os.path.exists(x) and os.path.getmtime(x) > os.path.getmtime(path) for x in labels):
+        return "resume", fp                     # you corrected its labels: apply them (no new model questions)
+    return "done", fp
+
+
+def find_taste(args):
+    for p in (args.taste, os.path.join(os.path.dirname(os.path.abspath(args.cache)), "handy-profile.json"),
+              os.path.join(ROOT, "handy-profile.json")):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def auto_pass(args, roots):
+    """One scan + training pass. Returns the number of videos trained; raises SystemExit(1) if the model fails."""
+    print(f"Searching {', '.join(roots)} ...", flush=True)
+    pairs, unpaired, folders = scan_pairs(roots)
+    todo, done, bad, dup, seen, index = [], 0, 0, 0, set(), trained_index(args.cache)
+    for v, s in pairs:
+        state, fp = pair_status(args, v, s, index)
+        if state == "bad":
+            bad += 1
+        elif fp in seen:                        # a copy of a script already counted (same motion)
+            dup += 1
+        else:
+            seen.add(fp)
+            if state == "done":
+                done += 1
+            else:
+                todo.append((v, s))
+    os.makedirs(args.cache, exist_ok=True)
+    report_path = os.path.join(args.cache, "unpaired.txt")
+    if unpaired:
+        with open(report_path, "w", encoding="utf-8") as f:
+            f.write("Videos with no usable script (so not trained). Put the .funscript anywhere in the searched folders, "
+                    "with the same name as the video.\n\n" + "\n".join(f"{v}\n    {why}" for v, why in unpaired) + "\n")
+    elif os.path.exists(report_path):
+        os.remove(report_path)
+    total = len(pairs) + len(unpaired)
+    print(f"Found {total} video(s) in {folders} folder(s): {len(pairs)} with a script"
+          + (f", {len(unpaired)} without (listed in {report_path})" if unpaired else "")
+          + (f", {bad} with an unusable script" if bad else "") + ".")
+    print(f"  {done} already trained (skipped)" + (f", {dup} duplicate(s) of those" if dup else "")
+          + f", {len(todo)} to train.", flush=True)
+    if args.limit and len(todo) > args.limit:
+        print(f"  Training {args.limit} this time (--limit); the rest next run.")
+        todo = todo[: args.limit]
+    trained, failed, started = 0, 0, time.time()
+    for i, (v, s) in enumerate(todo, 1):
+        t0 = time.time()
+        print(f"[{i}/{len(todo)}] {os.path.basename(v)}", flush=True)
+        buf = io.StringIO()
+        try:
+            with (contextlib.nullcontext() if args.verbose else contextlib.redirect_stdout(buf)):
+                ok = analyze(args, v, s)
+        except SystemExit:
+            sys.stdout.write("\nThe vision model had a problem (see above). Training stopped; what's done is saved.\n")
+            raise SystemExit(1) from None
+        except StopRequested:
+            raise
+        except Exception as e:  # noqa: BLE001 - one bad file must not stop the other hundreds
+            failed += 1
+            print(f"    failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+            continue
+        if not ok:
+            failed += 1
+            print("    skipped: could not be analysed", flush=True)
+            continue
+        trained += 1
+        line = next((l.strip() for l in buf.getvalue().splitlines() if l.strip().startswith("labelled time:")), "")
+        print(f"    done in {fmt_time(time.time() - t0)}" + (f"  ({line[len('labelled time: '):][:90]})" if line else ""),
+              flush=True)
+    if todo:
+        print(f"Trained {trained} video(s) in {fmt_time(time.time() - started)}" + (f"; {failed} could not be analysed" if failed else "") + ".")
+    out = args.out
+    if not args.no_build and (trained or not os.path.exists(out)) and glob.glob(os.path.join(glob.escape(args.cache), "*.analysis.json")):
+        print("\nBuilding the motion library from everything trained so far ...", flush=True)
+        build(argparse.Namespace(analyses=[args.cache], out=out, min_confidence=0.5, max_motifs=args.max_motifs, ignore=None,
+                                 taste=find_taste(args), summary_url="", summary_model="", model=args.model,
+                                 api_key=args.api_key, timeout=args.timeout))
+        print(f"\nLibrary saved to {out}. Import it in Handy Adaptive (Import motion_library.json).")
+    elif not trained:
+        print("Nothing new to train.")
+    return trained
+
+
+def auto_main(args):
+    roots = [os.path.abspath(r) for r in args.inputs]
+    for r in roots:
+        if not os.path.isdir(r):
+            print(f"! {r} is not a folder (is the share mounted?)", file=sys.stderr)
+            return 1
+    if not shutil.which("ffmpeg"):
+        print("! ffmpeg was not found", file=sys.stderr)
+        return 1
+    args.script = args.labels_csv = args.labels = None
+    args.vlm_notes = False
+
+    def term(*_):                               # `docker stop` / kill: save what's done and leave cleanly
+        raise KeyboardInterrupt()
+    signal.signal(signal.SIGTERM, term)
+    while True:
+        try:
+            if args.vlm_url:
+                print(f"Checking the model server at {args.vlm_url} (model: {args.model})...", flush=True)
+                err = self_test(args)
+                if err:
+                    report(err)
+                    if not args.watch:
+                        return 1
+                    print(f"Will try again in {args.watch:g} h.", flush=True)
+                else:
+                    print("  OK\n", flush=True)
+                    with STOP:
+                        auto_pass(args, roots)
+            else:
+                with STOP:
+                    auto_pass(args, roots)
+            if not args.watch:
+                return 0
+            print(f"\nChecking again in {args.watch:g} h for new files. (Stop the container to end.)", flush=True)
+            time.sleep(args.watch * 3600)
+        except SystemExit as e:
+            if not args.watch:
+                return e.code if isinstance(e.code, int) else 1
+            print(f"Will try again in {args.watch:g} h.", flush=True)
+            try:
+                time.sleep(args.watch * 3600)
+            except KeyboardInterrupt:
+                return 0
+        except (StopRequested, KeyboardInterrupt):
+            print("\nStopped. Everything so far is saved; start it again to carry on.", flush=True)
+            return 0
+
+
 # ----------------------------------------------------------------- cli
 def adopt_old_cache():
     """Earlier versions saved command-line training in trainer/handy_cache: bring it into the shared folder."""
@@ -1820,6 +2051,23 @@ def main():
     a.add_argument("--cache", default=DEFAULT_CACHE, help=f"where training is saved (default: {DEFAULT_CACHE})")
     vlm_opts(a)
 
+    u = sub.add_parser("auto", help="train on a whole library: searches every sub-folder, skips what's already trained, "
+                                    "then builds the library (made for running in Docker)")
+    u.add_argument("inputs", nargs="*", default=[os.path.join(ROOT, "training")],
+                   help="folders to search, including all their sub-folders (video and script found by the same name)")
+    u.add_argument("--window", type=float, default=10.0, help="seconds per analysis window")
+    u.add_argument("--frames", type=int, default=4, help="frames sent to the VLM per window")
+    u.add_argument("--width", type=int, default=640, help="frame width sent to the VLM")
+    u.add_argument("--cache", default=DEFAULT_CACHE, help=f"where training is saved (default: {DEFAULT_CACHE})")
+    u.add_argument("--out", default=DEFAULT_OUT, help="where the motion library is written")
+    u.add_argument("--taste", default=None, help="taste profile exported from the extension (default: handy-profile.json next to the cache)")
+    u.add_argument("--max-motifs", type=int, default=60, help="phrases kept per act")
+    u.add_argument("--no-build", action="store_true", help="train only; don't rebuild motion_library.json")
+    u.add_argument("--limit", type=int, default=0, help="train at most this many new videos this run (0 = all)")
+    u.add_argument("--watch", type=float, default=float(os.environ.get("WATCH_HOURS") or 0), metavar="HOURS", help="keep running: look for new files every N hours")
+    u.add_argument("--verbose", action="store_true", help="show every slice, not just one line per video")
+    vlm_opts(u)
+
     r = sub.add_parser("review", help="open the label review page in your browser")
     r.add_argument("--cache", default=DEFAULT_CACHE)
     r.add_argument("--training", default=os.path.join(ROOT, "training"), help="folder with your videos")
@@ -1837,6 +2085,8 @@ def main():
     vlm_opts(b)
 
     args = ap.parse_args()
+    if args.cmd == "auto":
+        sys.exit(auto_main(args))
     if args.cmd == "review":
         open_review(args.cache, args.training, wait_for_enter=False)
         return

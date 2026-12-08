@@ -1,0 +1,23 @@
+# docker compose -f docker/docker-compose.yml up --build
+# Edit the three lines marked CHANGE.
+services:
+  handy-trainer:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: handy-trainer
+    container_name: handy-trainer
+    # Unraid's usual user (nobody:users), so files in /config are yours to open from the network.
+    user: "99:100"
+    environment:
+      # CHANGE: the PC that runs the vision model (Ollama / LM Studio), and the model's name there.
+      VLM_URL: "http://192.168.1.50:11434/v1"
+      VLM_MODEL: "gemma4"
+      # Optional: keep running and look for new videos every N hours (leave 0 to run once and stop).
+      WATCH_HOURS: "0"
+    volumes:
+      # CHANGE: your Private share. Read-only: the trainer only reads it.
+      - /mnt/user/Private:/data:ro
+      # CHANGE: where the training and the finished library are kept.
+      - /mnt/user/appdata/handy-trainer:/config
+    restart: "no"

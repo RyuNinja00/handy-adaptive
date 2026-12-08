@@ -1,0 +1,96 @@
+# Training on a big library, in Docker (Unraid)
+
+For a library of hundreds of videos, run the trainer as a container on your server. It searches your **Private**
+share, every folder in it, finds each video's script, and trains on the ones it hasn't trained on yet. It doesn't
+list what it finds. You get one summary, then one line per video as it trains.
+
+```
+Found 412 video(s) in 87 folder(s): 380 with a script, 32 without (listed in /config/handy_cache/unpaired.txt).
+  322 already trained (skipped), 58 to train.
+[1/58] scene01.mp4
+    done in 4:12  (blowjob 130s, handjob 90s)
+...
+Library saved to /config/motion_library.json. Import it in Handy Adaptive.
+```
+
+## What it needs
+
+- **A vision model on another machine.** The server has no GPU, so the model runs on your PC (Ollama or LM Studio),
+  which has to be on while it trains. For Ollama, set `OLLAMA_HOST=0.0.0.0` on the PC (then restart Ollama) so the
+  server can reach it, and allow port 11434 through the PC's firewall. Use the PC's address on your network or its
+  Tailscale address: `http://<address>:11434/v1`. The model name is whatever `ollama list` shows.
+- **Your Private share**, mounted into the container **read-only**. The trainer only reads it.
+- **A folder for the results**, such as `/mnt/user/appdata/handy-trainer`. It holds `handy_cache` (everything
+  learned) and `motion_library.json`. **Back it up**: once you delete a video, its training exists only there.
+
+## Set it up (once)
+
+1. Copy this repository to the server: download it as a ZIP from GitHub and unzip it to, say,
+   `/mnt/user/appdata/handy-adaptive-src`. (If the server has `git`, clone it instead.)
+2. Build the image from the Unraid terminal:
+   ```
+   cd /mnt/user/appdata/handy-adaptive-src
+   docker build -f docker/Dockerfile -t handy-trainer .
+   ```
+   Build it again after updating the repo.
+3. Start it. Pick one:
+   - **Unraid template.** Copy `docker/unraid-template.xml` to
+     `/boot/config/plugins/dockerMan/templates-user/my-handy-trainer.xml`. On the Docker tab choose **Add Container**
+     and pick `handy-trainer`. Check the four paths and settings and press Apply.
+   - **Compose** (Compose Manager plugin): edit the three `CHANGE` lines in `docker/docker-compose.yml`, then
+     `docker compose -f docker/docker-compose.yml up --build`.
+   - **Plain command:**
+     ```
+     docker run --rm --init --user 99:100 --name handy-trainer \
+       -e VLM_URL=http://192.168.1.50:11434/v1 -e VLM_MODEL=gemma4 \
+       -v /mnt/user/Private:/data:ro -v /mnt/user/appdata/handy-trainer:/config \
+       handy-trainer
+     ```
+
+Watch it with **Logs** on the Docker tab (or `docker logs -f handy-trainer`).
+
+## How it picks and skips videos
+
+- **Folders.** Every sub-folder of the share is searched. Hidden folders, `#recycle`, and the `._name` files macOS
+  leaves on network shares are ignored.
+- **Pairing.** A video's script has the **same name** (capitals don't matter; `name.mp4.funscript` also works),
+  next to it or in any other folder. If there are several, the nearest wins. If two are equally near, or there's
+  none, the video is left out and listed in `unpaired.txt` in the results folder.
+- **Already trained.** A video is recognised by what its script *does*, not its name or folder. Videos you've moved,
+  renamed or copied aren't trained twice, and neither are ones whose videos you've deleted. A run that was stopped
+  part-way carries on where it stopped. If you save a newer `labels.csv` for a video, it's applied again, with no new
+  questions to the model.
+- **A bad script** (unreadable, or under four moves) is counted and skipped; one broken file never stops the rest.
+
+Stopping is safe: `docker stop` (or Stop in Unraid) saves what's done and the next start carries on. If the
+vision model can't be reached the run stops with its error message; fix that and start it again.
+
+## Running it again later
+
+Add new videos and scripts anywhere in the share and start the container again: it trains only the new ones, then
+rebuilds `motion_library.json` from everything. Or leave it running and let it look for new files itself: set
+**Rescan every N hours** (`WATCH_HOURS`), for example `6`.
+
+Options go after the image name, for example a smaller window or a quick trial run on 5 videos:
+```
+docker run ... handy-trainer /data --window 6 --frames 6 --limit 5
+```
+`--no-build` trains without rebuilding the library. `--verbose` shows every slice. `--help` lists the rest.
+
+## Using the result
+
+`motion_library.json` is in your results folder. Import it in the extension (Extensions → Handy Adaptive → Import
+motion_library.json), as in [TRAINING.md](../TRAINING.md#6-load-it-in-sillytavern). Your exported taste profile is
+used if you save it as `handy-profile.json` in the results folder.
+
+The label review page isn't part of the container. To correct a video's labels, save a `<video>.labels.csv` next to
+the video, or as `<name>.labels.csv` in `handy_cache`, and start the container again.
+
+## If something's wrong
+
+- **"is not a folder (is the share mounted?)"**: check the `/data` path in the container settings.
+- **"The vision model had a problem"**: the message above it says what the server answered. Usually the PC is off,
+  Ollama isn't listening on the network, or the model name is wrong.
+- **Videos missing from the count**: look in `unpaired.txt` in the results folder.
+- **Can't write to the results folder**: the container runs as Unraid's `nobody` user (99:100). Let that user write
+  to the folder, or change `--user`.

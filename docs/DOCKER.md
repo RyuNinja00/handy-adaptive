@@ -65,6 +65,7 @@ Watch it with **Logs** on the Docker tab (or `docker logs -f handy-trainer`).
   part-way carries on where it stopped. If you save a newer `labels.csv` for a video, it's applied again, with no new
   questions to the model.
 - **The library only counts finished videos.** One that was stopped part-way is left out until it's finished.
+- **A refusing model.** If the vision model gives no usable answer for half or more of a video's slices (some models refuse explicit images), that video is not counted as trained, and a warning shows. After three in a row the run stops with an explanation instead of spending hours on nothing. Switch to a different vision model and start it again: those videos are asked again.
 - **A bad script** (unreadable, or under four moves) is counted and skipped; one broken file never stops the rest.
 
 ## Pause and Resume

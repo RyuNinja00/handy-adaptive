@@ -1878,11 +1878,17 @@ def scan_pairs(roots):
 
 
 def video_seconds(path):
-    """Length of a video in seconds (ffprobe), or None if it can't be read."""
+    """Length of a video in seconds, or None if it can't be read. Uses ffprobe; if only ffmpeg is installed
+    (some builds ship without ffprobe) it reads the "Duration:" line ffmpeg prints."""
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-                             capture_output=True, text=True, timeout=60).stdout.strip()
-        return float(out) if out else None
+        if shutil.which("ffprobe"):
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                                 capture_output=True, text=True, timeout=60).stdout.strip()
+            if out:
+                return float(out)
+        err = subprocess.run(["ffmpeg", "-hide_banner", "-i", path], capture_output=True, text=True, timeout=60).stderr
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 

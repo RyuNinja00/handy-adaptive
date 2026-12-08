@@ -20,4 +20,7 @@ services:
       - /mnt/user/Private:/data:ro
       # CHANGE: where the training and the finished library are kept.
       - /mnt/user/appdata/handy-trainer:/config
+    ports:
+      # The Pause / Resume page: http://<server>:8765/  (keep it on your home network or Tailscale)
+      - "8765:8765"
     restart: "no"

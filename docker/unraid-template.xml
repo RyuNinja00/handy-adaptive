@@ -11,12 +11,13 @@
   <Support>https://github.com/RyuNinja00/handy-adaptive</Support>
   <Overview>Trains Handy Adaptive on every video + .funscript pair in the Private share (all folders), skipping ones already trained, then builds motion_library.json.</Overview>
   <Category>Tools:</Category>
-  <WebUI/>
+  <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <ExtraParams>--user 99:100 --init</ExtraParams>
   <PostArgs/>
   <Config Name="Private share" Target="/data" Default="/mnt/user/Private" Mode="ro" Description="Where your videos and funscripts are (searched in every sub-folder). Read-only." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/Private</Config>
   <Config Name="Training + library" Target="/config" Default="/mnt/user/appdata/handy-trainer" Mode="rw" Description="Saved training (handy_cache) and motion_library.json. Back this up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/handy-trainer</Config>
   <Config Name="Vision model URL" Target="VLM_URL" Default="http://192.168.1.50:11434/v1" Mode="" Description="OpenAI-compatible address of the PC running the vision model. This server has no GPU, so the model runs elsewhere." Type="Variable" Display="always" Required="true" Mask="false">http://192.168.1.50:11434/v1</Config>
   <Config Name="Vision model name" Target="VLM_MODEL" Default="gemma4" Mode="" Description="The model's name as the server lists it (ollama list)." Type="Variable" Display="always" Required="true" Mask="false">gemma4</Config>
+  <Config Name="Control page port" Target="8765" Default="8765" Mode="tcp" Description="The Pause / Resume page. Keep it on your home network or Tailscale: it has no password." Type="Port" Display="always" Required="true" Mask="false">8765</Config>
   <Config Name="Rescan every N hours" Target="WATCH_HOURS" Default="0" Mode="" Description="0 = train once, then stop. Otherwise keep running and pick up new videos every N hours." Type="Variable" Display="always" Required="false" Mask="false">0</Config>
 </Container>

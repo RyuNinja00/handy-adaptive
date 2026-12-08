@@ -23,6 +23,7 @@ import contextlib
 import csv
 import glob
 import hashlib
+import http.server
 import io
 import json
 import math
@@ -38,6 +39,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # One place for your training, whichever way you run the trainer (guided mode or commands, from any folder)
@@ -1109,6 +1111,19 @@ def build(args):
         files += glob.glob(os.path.join(p, "*.analysis.json")) if os.path.isdir(p) else glob.glob(p)
     if not files:
         sys.exit("no *.analysis.json files given")
+    if getattr(args, "complete_only", False):      # leave out videos that were stopped part-way
+        keep = []
+        for path in files:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if json.load(f).get("complete") is False:
+                        continue
+            except (OSError, ValueError):
+                pass
+            keep.append(path)
+        files = keep
+        if not files:
+            sys.exit("no finished videos to build from yet")
     acts_dir = next((p for p in args.analyses if os.path.isdir(p)), DEFAULT_CACHE)
     acts = load_acts(acts_dir)[0]
     per_act, unfinished = {}, 0
@@ -1885,6 +1900,9 @@ def find_taste(args):
 
 def auto_pass(args, roots):
     """One scan + training pass. Returns the number of videos trained; raises SystemExit(1) if the model fails."""
+    ctl = getattr(args, "ctl", None)
+    if ctl:
+        ctl.update(state="scanning", message="Searching the folders...", current="", index=0, total=0)
     print(f"Searching {', '.join(roots)} ...", flush=True)
     pairs, unpaired, folders = scan_pairs(roots)
     todo, done, bad, dup, seen, index = [], 0, 0, 0, set(), trained_index(args.cache)
@@ -1918,9 +1936,16 @@ def auto_pass(args, roots):
         print(f"  Training {args.limit} this time (--limit); the rest next run.")
         todo = todo[: args.limit]
     trained, failed, started = 0, 0, time.time()
+    if ctl:
+        ctl.update(state="training", message=f"{done} already trained, {len(todo)} to train", total=len(todo), index=0,
+                   trained=0, already=done)
     for i, (v, s) in enumerate(todo, 1):
+        if ctl and ctl.paused:
+            raise StopRequested()
         t0 = time.time()
         print(f"[{i}/{len(todo)}] {os.path.basename(v)}", flush=True)
+        if ctl:
+            ctl.update(index=i, current=os.path.basename(v))
         buf = io.StringIO()
         try:
             with (contextlib.nullcontext() if args.verbose else contextlib.redirect_stdout(buf)):
@@ -1939,6 +1964,8 @@ def auto_pass(args, roots):
             print("    skipped: could not be analysed", flush=True)
             continue
         trained += 1
+        if ctl:
+            ctl.update(trained=trained)
         line = next((l.strip() for l in buf.getvalue().splitlines() if l.strip().startswith("labelled time:")), "")
         print(f"    done in {fmt_time(time.time() - t0)}" + (f"  ({line[len('labelled time: '):][:90]})" if line else ""),
               flush=True)
@@ -1947,13 +1974,202 @@ def auto_pass(args, roots):
     out = args.out
     if not args.no_build and (trained or not os.path.exists(out)) and glob.glob(os.path.join(glob.escape(args.cache), "*.analysis.json")):
         print("\nBuilding the motion library from everything trained so far ...", flush=True)
-        build(argparse.Namespace(analyses=[args.cache], out=out, min_confidence=0.5, max_motifs=args.max_motifs, ignore=None,
-                                 taste=find_taste(args), summary_url="", summary_model="", model=args.model,
-                                 api_key=args.api_key, timeout=args.timeout))
+        build_finished(args)
         print(f"\nLibrary saved to {out}. Import it in Handy Adaptive (Import motion_library.json).")
     elif not trained:
         print("Nothing new to train.")
     return trained
+
+
+def build_finished(args):
+    """Build the library from videos whose training is finished (never from a half-done one)."""
+    build(argparse.Namespace(analyses=[args.cache], out=args.out, min_confidence=0.5, max_motifs=args.max_motifs,
+                             ignore=None, taste=find_taste(args), summary_url="", summary_model="", model=args.model,
+                             api_key=args.api_key, timeout=args.timeout, complete_only=True))
+
+
+def exports_dir(args):
+    return os.path.join(os.path.dirname(os.path.abspath(args.out)), "exports")
+
+
+def list_exports(args):
+    return sorted((os.path.basename(p) for p in glob.glob(os.path.join(glob.escape(exports_dir(args)), "motion_library-*.json"))),
+                  reverse=True)
+
+
+def save_and_export(args, keep=10):
+    """Write the library from the finished videos, then keep a dated copy in exports/. Returns the copy's path,
+    or None if no video is finished yet."""
+    if not any(done for _, done in trained_index(args.cache).values()):
+        return None
+    with contextlib.redirect_stdout(io.StringIO()):
+        build_finished(args)
+    os.makedirs(exports_dir(args), exist_ok=True)
+    copy = os.path.join(exports_dir(args), time.strftime("motion_library-%Y%m%d-%H%M%S.json"))
+    shutil.copyfile(args.out, copy)
+    for old in list_exports(args)[keep:]:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(exports_dir(args), old))
+    return copy
+
+
+CONTROL_PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Handy trainer</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:34rem;margin:2rem auto;padding:0 1rem;background:#15171c;color:#e8e8ec}
+h1{font-size:1.2rem;margin:0 0 1rem}.card{background:#20232b;border-radius:10px;padding:1rem;margin:0 0 1rem}
+#state{font-size:1.4rem;font-weight:600}.sub{color:#9aa0ad;margin-top:.3rem;overflow-wrap:anywhere}
+button{font:inherit;padding:.7rem 1.4rem;border:0;border-radius:8px;margin-right:.5rem;cursor:pointer;color:#fff}
+#pause{background:#c0502d}#resume{background:#2f8f5b}button:disabled{opacity:.35;cursor:default}
+a{color:#7fb2ff}ul{padding-left:1.2rem;margin:.4rem 0}progress{width:100%;height:.8rem;accent-color:#2f8f5b;margin-top:.6rem}
+</style>
+<h1>Handy Adaptive trainer</h1>
+<div class=card><div id=state>...</div><div class=sub id=msg></div><div class=sub id=cur></div>
+<progress id=bar max=1 value=0 hidden></progress></div>
+<div class=card><button id=pause>Pause and save</button><button id=resume>Resume</button>
+<div class=sub>Pause stops now, saves the videos that are finished (not a half-done one), and keeps a dated copy of
+the library below. Resume carries on where it stopped, even after the server restarts.</div></div>
+<div class=card><b>Library</b><ul id=files></ul><div class=sub><a href=/download/latest>Latest motion_library.json</a></div></div>
+<script>
+const $=i=>document.getElementById(i);
+const names={starting:"Starting",scanning:"Looking for videos",training:"Training",pausing:"Pausing, saving...",paused:"Paused",
+finished:"Finished",waiting:"Waiting for new files",error:"Problem"};
+async function go(path){await fetch(path,{method:"POST"});refresh()}
+$("pause").onclick=()=>go("/pause");$("resume").onclick=()=>go("/resume");
+async function refresh(){try{const s=await (await fetch("/status")).json();
+$("state").textContent=names[s.state]||s.state;$("msg").textContent=s.message||"";
+$("cur").textContent=s.current?("Now: "+s.current+" ("+s.index+" of "+s.total+")"):"";
+$("bar").hidden=!(s.total>0&&["training","pausing"].includes(s.state));$("bar").value=s.total?Math.max(0,s.index-1)/s.total:0;
+$("pause").disabled=s.paused||["finished","error"].includes(s.state);$("resume").disabled=!s.paused;
+$("files").innerHTML=s.exports.length?s.exports.map(n=>'<li><a href="/download/'+n+'">'+n+'</a></li>').join(""):"<li>none yet</li>";
+}catch(e){$("state").textContent="Not reachable"}}
+refresh();setInterval(refresh,3000);
+</script>"""
+
+
+class Control:
+    """Pause / Resume for a long run. `paused` is kept in a small file, so a restarted container (or server) stays
+    paused until you press Resume, and a run that was never paused simply carries on."""
+
+    def __init__(self, state_path):
+        self.path, self.lock = state_path, threading.Lock()
+        self.paused, self.exported = False, ""
+        self.status = {"state": "starting", "message": "", "current": "", "index": 0, "total": 0, "trained": 0}
+        try:
+            with open(state_path, encoding="utf-8") as f:
+                d = json.load(f)
+            self.paused, self.exported = bool(d.get("paused")), d.get("exported", "")
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        write_json(self.path, {"paused": self.paused, "exported": self.exported, "changed": time.strftime("%Y-%m-%d %H:%M:%S")})
+
+    def update(self, **kw):
+        with self.lock:
+            self.status.update(kw)
+
+    def snapshot(self, args):
+        with self.lock:
+            return {**self.status, "paused": self.paused, "exports": list_exports(args)}
+
+    def pause(self):
+        with self.lock:
+            if self.paused:
+                return
+            self.paused, self.exported = True, ""
+            if self.status["state"] in ("scanning", "training"):
+                self.status.update(state="pausing", message="Stopping and saving what's finished...")
+        self.save()
+        STOP.requested = True                      # the vision-model wait and the slice loop both check this
+
+    def resume(self):
+        with self.lock:
+            if not self.paused:
+                return
+            self.paused, self.exported = False, ""
+            self.status.update(state="starting", message="Resuming...")
+        self.save()
+
+    def hold(self, args):
+        """Paused: write the library from the finished videos once, then wait for Resume."""
+        if not (self.exported and os.path.exists(self.exported)):
+            self.update(state="pausing", message="Saving what's finished...")
+            try:
+                self.exported = save_and_export(args) or ""
+            except SystemExit:
+                self.exported = ""
+            self.save()
+        note = (f"Saved. Copy: {os.path.basename(self.exported)}" if self.exported else "Nothing finished yet, so no library to save.")
+        self.update(state="paused", current="", message=note)
+        print(f"Paused. {note}. Press Resume on the control page to carry on.", flush=True)
+        while self.paused:
+            time.sleep(0.5)
+        print("Resuming.", flush=True)
+
+    def wait(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end and not self.paused:
+            time.sleep(1)
+
+    def serve(self, args, port):
+        ctl = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def send(self, body, ctype="application/json", code=200, extra=None):
+                data = body if isinstance(body, bytes) else body.encode()
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                for k, v in (extra or {}).items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                path = urllib.parse.unquote(self.path.split("?")[0])
+                if path in ("/", "/index.html"):
+                    self.send(CONTROL_PAGE, "text/html; charset=utf-8")
+                elif path == "/status":
+                    self.send(json.dumps(ctl.snapshot(args)))
+                elif path.startswith("/download/"):
+                    name = os.path.basename(path[len("/download/"):])
+                    file = args.out if name == "latest" else (os.path.join(exports_dir(args), name) if name in list_exports(args) else None)
+                    if not file or not os.path.isfile(file):
+                        return self.send('{"error":"not found"}', code=404)
+                    with open(file, "rb") as f:
+                        self.send(f.read(), "application/json", extra={
+                            "Content-Disposition": 'attachment; filename="%s"' % ("motion_library.json" if name == "latest" else name)})
+                else:
+                    self.send('{"error":"not found"}', code=404)
+
+            def do_POST(self):
+                path = self.path.split("?")[0]
+                if path == "/pause":
+                    ctl.pause()
+                elif path == "/resume":
+                    ctl.resume()
+                else:
+                    return self.send('{"error":"not found"}', code=404)
+                self.send(json.dumps(ctl.snapshot(args)))
+
+            def log_message(self, *a):
+                pass
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+            def handle_error(self, *a):
+                pass
+
+        srv = Server(("0.0.0.0", port), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        print(f"Control page (Pause / Resume): http://<this machine>:{port}/", flush=True)
+
+
+TERMINATING = {"now": False}
 
 
 def auto_main(args):
@@ -1968,16 +2184,26 @@ def auto_main(args):
     args.script = args.labels_csv = args.labels = None
     args.vlm_notes = False
 
+    ctl = args.ctl = Control(os.path.join(os.path.dirname(os.path.abspath(args.cache)), "control.json"))
+    if args.port:
+        ctl.serve(args, args.port)
+
     def term(*_):                               # `docker stop` / kill: save what's done and leave cleanly
+        TERMINATING["now"] = True
         raise KeyboardInterrupt()
     signal.signal(signal.SIGTERM, term)
     while True:
         try:
+            if ctl.paused:
+                ctl.hold(args)
+                continue
+            ctl.update(state="starting", message="")
             if args.vlm_url:
                 print(f"Checking the model server at {args.vlm_url} (model: {args.model})...", flush=True)
                 err = self_test(args)
                 if err:
                     report(err)
+                    ctl.update(state="error", message=f"The vision model server can't be used: {err}")
                     if not args.watch:
                         return 1
                     print(f"Will try again in {args.watch:g} h.", flush=True)
@@ -1988,19 +2214,23 @@ def auto_main(args):
             else:
                 with STOP:
                     auto_pass(args, roots)
+            if ctl.paused:
+                continue
             if not args.watch:
+                ctl.update(state="finished", message="All done.", current="")
                 return 0
+            ctl.update(state="waiting", message=f"Looking for new files again in {args.watch:g} h", current="")
             print(f"\nChecking again in {args.watch:g} h for new files. (Stop the container to end.)", flush=True)
-            time.sleep(args.watch * 3600)
+            ctl.wait(args.watch * 3600)
         except SystemExit as e:
+            ctl.update(state="error", message="The vision model had a problem; see the log.")
             if not args.watch:
                 return e.code if isinstance(e.code, int) else 1
             print(f"Will try again in {args.watch:g} h.", flush=True)
-            try:
-                time.sleep(args.watch * 3600)
-            except KeyboardInterrupt:
-                return 0
+            ctl.wait(args.watch * 3600)
         except (StopRequested, KeyboardInterrupt):
+            if ctl.paused and not TERMINATING["now"]:
+                continue                        # a Pause: save, export, wait for Resume
             print("\nStopped. Everything so far is saved; start it again to carry on.", flush=True)
             return 0
 
@@ -2065,6 +2295,8 @@ def main():
     u.add_argument("--no-build", action="store_true", help="train only; don't rebuild motion_library.json")
     u.add_argument("--limit", type=int, default=0, help="train at most this many new videos this run (0 = all)")
     u.add_argument("--watch", type=float, default=float(os.environ.get("WATCH_HOURS") or 0), metavar="HOURS", help="keep running: look for new files every N hours")
+    u.add_argument("--port", type=int, default=int(os.environ.get("CONTROL_PORT") or 0),
+                   help="serve a Pause / Resume page on this port (0 = off)")
     u.add_argument("--verbose", action="store_true", help="show every slice, not just one line per video")
     vlm_opts(u)
 

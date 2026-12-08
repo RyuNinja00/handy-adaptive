@@ -33,6 +33,7 @@ import re
 import shutil
 import signal
 import tempfile
+import unicodedata
 import statistics as st
 import subprocess
 import sys
@@ -1802,17 +1803,18 @@ def script_key(filename):
     name = os.path.splitext(filename)[0]
     if name.lower().endswith(VIDEO_EXT):
         name = os.path.splitext(name)[0]
-    return name.casefold()
+    return unicodedata.normalize("NFC", name).casefold()     # macOS shares store accents in the other Unicode form
 
 
 def scan_pairs(roots):
-    """Find every video under `roots` (all sub-folders) and its script.
-    The script is the one with the same name: next to the video if there is one, otherwise anywhere else in the
-    searched folders (the nearest, if several). Returns (pairs, unpaired, folders); `unpaired` is a list of
-    (video, why) for videos with no script or with several equally near ones."""
-    videos, scripts, seen_dirs, seen_files, folders = [], {}, set(), set(), 0
+    """Find every video under `roots` (all sub-folders) and its script, by the same name.
+    A video's script is the one in the same folder, or in a parallel folder with the same name (Videos/Creator and
+    Scripts/Creator), or the only one with that name anywhere. When that isn't clear, the video is left out rather
+    than risk teaching the wrong motion: a script is never given to two videos in different folders.
+    Returns (pairs, unpaired, folders, unreadable); `unpaired` is a list of (video, why)."""
+    videos, scripts, seen_dirs, seen_files, folders, unreadable = [], {}, set(), set(), 0, []
     for root in roots:
-        for dirpath, dirs, files in os.walk(root, followlinks=True):
+        for dirpath, dirs, files in os.walk(root, followlinks=True, onerror=lambda e: unreadable.append(e.filename)):
             real = os.path.realpath(dirpath)
             if real in seen_dirs:               # a link back into a folder already searched
                 dirs[:] = []
@@ -1832,24 +1834,70 @@ def scan_pairs(roots):
                 elif low.endswith(".funscript"):
                     seen_files.add(os.path.realpath(path)); scripts.setdefault(script_key(fn), []).append(path)
 
-    def near(video, script):
-        try:
-            return len(os.path.commonpath([os.path.dirname(video), os.path.dirname(script)]).split(os.sep))
-        except ValueError:
-            return 0
+    def parts(path):
+        return [unicodedata.normalize("NFC", x).casefold() for x in os.path.dirname(path).split(os.sep) if x]
 
-    pairs, unpaired = [], []
+    def match(video, script):
+        """How many folder names match, counting from the file's own folder outwards (same folder = all of them)."""
+        a, b, n = parts(video), parts(script), 0
+        while n < min(len(a), len(b)) and a[-1 - n] == b[-1 - n]:
+            n += 1
+        return n
+
+    choice, unpaired = {}, []
     for v in videos:
         cands = scripts.get(script_key(os.path.basename(v)), [])
         if not cands:
             unpaired.append((v, "no script with this name"))
-            continue
-        ranked = sorted(cands, key=lambda c: near(v, c), reverse=True)
-        if len(ranked) > 1 and near(v, ranked[0]) == near(v, ranked[1]):
-            unpaired.append((v, "several scripts with this name equally near: " + "; ".join(ranked[:3])))
-            continue
-        pairs.append((v, ranked[0]))
-    return pairs, unpaired, folders
+        elif len(cands) == 1:
+            choice[v] = (cands[0], match(v, cands[0]))
+        else:
+            ranked = sorted(cands, key=lambda c: match(v, c), reverse=True)
+            top = match(v, ranked[0])
+            if top >= 1 and match(v, ranked[1]) < top:
+                choice[v] = (ranked[0], top)
+            else:
+                unpaired.append((v, "several scripts with this name and none clearly belongs to it: " + "; ".join(ranked[:3])))
+    claims = {}
+    for v, (sc, m) in choice.items():
+        claims.setdefault(sc, []).append((m, v))
+    pairs = []
+    for sc, vs in claims.items():
+        best = max(m for m, _ in vs)
+        top = [v for m, v in vs if m == best]
+        # one script, several videos: fine if they sit in one folder (the same scene in two formats); otherwise
+        # it's only safe when one of them clearly matches the script's folder better than the others
+        keep = top if len({os.path.dirname(v) for v in top}) == 1 else []
+        for m, v in vs:
+            if v in keep:
+                pairs.append((v, sc))
+            else:
+                unpaired.append((v, "its script is also the match for other videos: " + sc))
+    pairs.sort(key=lambda x: x[0])
+    return pairs, unpaired, folders, unreadable
+
+
+def video_seconds(path):
+    """Length of a video in seconds (ffprobe), or None if it can't be read."""
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(out) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def script_overrun(video, script, slack=30.0):
+    """If the script runs well past the end of the video it can't be this video's script: how many seconds past, else 0."""
+    try:
+        pts = load_funscript(script)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0
+    length = video_seconds(video)
+    if not pts or length is None:
+        return 0
+    over = pts[-1][0] / 1000.0 - length
+    return over if over > slack else 0
 
 
 def trained_index(cache):
@@ -1859,7 +1907,7 @@ def trained_index(cache):
         try:
             with open(path, encoding="utf-8") as f:
                 a = json.load(f)
-            fp, complete = stored_fingerprint(a), bool(a.get("complete"))
+            fp, complete = stored_fingerprint(a), bool(a.get("complete", True))   # saved before the flag existed = finished
         except (OSError, ValueError, AttributeError):
             continue
         if fp not in idx or (complete and not idx[fp][1]):
@@ -1904,7 +1952,8 @@ def auto_pass(args, roots):
     if ctl:
         ctl.update(state="scanning", message="Searching the folders...", current="", index=0, total=0)
     print(f"Searching {', '.join(roots)} ...", flush=True)
-    pairs, unpaired, folders = scan_pairs(roots)
+    pairs, unpaired, folders, unreadable = scan_pairs(roots)
+    total = len(pairs) + len(unpaired)
     todo, done, bad, dup, seen, index = [], 0, 0, 0, set(), trained_index(args.cache)
     for v, s in pairs:
         state, fp = pair_status(args, v, s, index)
@@ -1918,17 +1967,28 @@ def auto_pass(args, roots):
                 done += 1
             else:
                 todo.append((v, s))
+    # a script that runs far past the end of the video belongs to a different video (or a longer cut): don't train on it
+    keep, too_long = [], 0
+    for v, s in todo:
+        over = script_overrun(v, s)
+        if over:
+            too_long += 1
+            unpaired.append((v, f"its script ({s}) runs {over / 60:.1f} min past the end of the video"))
+        else:
+            keep.append((v, s))
+    todo = keep
     os.makedirs(args.cache, exist_ok=True)
     report_path = os.path.join(args.cache, "unpaired.txt")
     if unpaired:
         with open(report_path, "w", encoding="utf-8") as f:
-            f.write("Videos with no usable script (so not trained). Put the .funscript anywhere in the searched folders, "
-                    "with the same name as the video.\n\n" + "\n".join(f"{v}\n    {why}" for v, why in unpaired) + "\n")
+            f.write("Videos that were not trained because no script clearly belongs to them. Put the .funscript in the same "
+                    "folder as the video (or a parallel folder with the same name) and give it the same name.\n\n" + "\n".join(f"{v}\n    {why}" for v, why in unpaired) + "\n")
     elif os.path.exists(report_path):
         os.remove(report_path)
-    total = len(pairs) + len(unpaired)
-    print(f"Found {total} video(s) in {folders} folder(s): {len(pairs)} with a script"
-          + (f", {len(unpaired)} without (listed in {report_path})" if unpaired else "")
+    if unreadable:
+        print(f"  ! {len(unreadable)} folder(s) could not be read (permissions?), e.g. {unreadable[0]}", flush=True)
+    print(f"Found {total} video(s) in {folders} folder(s): {len(pairs) - too_long} with a script"
+          + (f", {len(unpaired)} left out because no script clearly belongs to them (listed in {report_path})" if unpaired else "")
           + (f", {bad} with an unusable script" if bad else "") + ".")
     print(f"  {done} already trained (skipped)" + (f", {dup} duplicate(s) of those" if dup else "")
           + f", {len(todo)} to train.", flush=True)
@@ -1972,7 +2032,7 @@ def auto_pass(args, roots):
     if todo:
         print(f"Trained {trained} video(s) in {fmt_time(time.time() - started)}" + (f"; {failed} could not be analysed" if failed else "") + ".")
     out = args.out
-    if not args.no_build and (trained or not os.path.exists(out)) and glob.glob(os.path.join(glob.escape(args.cache), "*.analysis.json")):
+    if not args.no_build and (trained or not os.path.exists(out)) and any(d for _, d in trained_index(args.cache).values()):
         print("\nBuilding the motion library from everything trained so far ...", flush=True)
         build_finished(args)
         print(f"\nLibrary saved to {out}. Import it in Handy Adaptive (Import motion_library.json).")
@@ -2006,7 +2066,8 @@ def save_and_export(args, keep=10):
         build_finished(args)
     os.makedirs(exports_dir(args), exist_ok=True)
     copy = os.path.join(exports_dir(args), time.strftime("motion_library-%Y%m%d-%H%M%S.json"))
-    shutil.copyfile(args.out, copy)
+    shutil.copyfile(args.out, copy + ".part")       # never leave a half-written copy in the list
+    os.replace(copy + ".part", copy)
     for old in list_exports(args)[keep:]:
         with contextlib.suppress(OSError):
             os.remove(os.path.join(exports_dir(args), old))

@@ -1,0 +1,9 @@
+.git
+dist
+tests
+image-bridge
+marinara
+handy_cache
+training
+node_modules
+*.zip

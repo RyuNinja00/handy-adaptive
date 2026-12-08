@@ -1906,6 +1906,34 @@ def script_overrun(video, script, slack=30.0):
     return over if over > slack else 0
 
 
+class ModelRefusing(Exception):
+    """Several videos in a row got no usable answers from the vision model."""
+
+
+def unusable_answers(path):
+    """(slices asked of the model, slices with no usable answer, the analysis) for a saved analysis. A refusal or
+    other reply with no label in it is saved as 'other' with confidence 0."""
+    with open(path, encoding="utf-8") as f:
+        a = json.load(f)
+    asked = bad = 0
+    for w in a.get("windows", []):
+        if w.get("source") not in ("vlm", "none"):          # idle stretches and your own labels weren't asked
+            continue
+        asked += 1
+        bad += w.get("confidence", 0) == 0.0 and w.get("act") in IGNORE_DEFAULT
+    return asked, bad, a
+
+
+def reject_analysis(path, a):
+    """Un-train a video whose answers were unusable: forget those answers (so they are asked again) and mark it
+    unfinished, so it isn't counted as trained or built into the library."""
+    for w in a["windows"]:
+        if w.get("source") in ("vlm", "none") and w.get("confidence", 0) == 0.0 and w.get("act") in IGNORE_DEFAULT:
+            w["vlm"] = None
+    a["complete"] = False
+    write_json(path, a, indent=1)
+
+
 def trained_index(cache):
     """{script fingerprint: (analysis path, finished?)} for everything trained so far, whatever the video is called now."""
     idx = {}
@@ -2001,7 +2029,7 @@ def auto_pass(args, roots):
     if args.limit and len(todo) > args.limit:
         print(f"  Training {args.limit} this time (--limit); the rest next run.")
         todo = todo[: args.limit]
-    trained, failed, started = 0, 0, time.time()
+    trained, failed, refused, in_a_row, started = 0, 0, 0, 0, time.time()
     if ctl:
         ctl.update(state="training", message=f"{done} already trained, {len(todo)} to train", total=len(todo), index=0,
                    trained=0, already=done)
@@ -2029,6 +2057,19 @@ def auto_pass(args, roots):
             failed += 1
             print("    skipped: could not be analysed", flush=True)
             continue
+        asked, bad, saved = unusable_answers(ok)
+        if asked >= 3 and bad * 2 >= asked:         # the model gave nothing usable for at least half the slices
+            reject_analysis(ok, saved)
+            refused += 1
+            in_a_row += 1
+            print(f"    warning: no usable answer from the model for {bad} of {asked} slices (is it refusing?). "
+                  "Not counted as trained; it will be asked again next run.", flush=True)
+            if in_a_row >= 3:
+                raise ModelRefusing("3 videos in a row got no usable answers from the vision model. It is probably refusing "
+                                    "the images (some models do with explicit content) or can't see them. Try another vision "
+                                    "model or a less filtered variant (see TRAINING.md), then start again: these videos will be asked again.")
+            continue
+        in_a_row = 0
         trained += 1
         if ctl:
             ctl.update(trained=trained)
@@ -2036,7 +2077,8 @@ def auto_pass(args, roots):
         print(f"    done in {fmt_time(time.time() - t0)}" + (f"  ({line[len('labelled time: '):][:90]})" if line else ""),
               flush=True)
     if todo:
-        print(f"Trained {trained} video(s) in {fmt_time(time.time() - started)}" + (f"; {failed} could not be analysed" if failed else "") + ".")
+        print(f"Trained {trained} video(s) in {fmt_time(time.time() - started)}" + (f"; {failed} could not be analysed" if failed else "")
+              + (f"; {refused} got no usable answers from the model and will be redone" if refused else "") + ".")
     out = args.out
     if not args.no_build and (trained or not os.path.exists(out)) and any(d for _, d in trained_index(args.cache).values()):
         print("\nBuilding the motion library from everything trained so far ...", flush=True)
@@ -2288,6 +2330,13 @@ def auto_main(args):
                 return 0
             ctl.update(state="waiting", message=f"Looking for new files again in {args.watch:g} h", current="")
             print(f"\nChecking again in {args.watch:g} h for new files. (Stop the container to end.)", flush=True)
+            ctl.wait(args.watch * 3600)
+        except ModelRefusing as e:
+            print(f"\n! {e}", file=sys.stderr, flush=True)
+            ctl.update(state="error", message=str(e))
+            if not args.watch:
+                return 1
+            print(f"Will try again in {args.watch:g} h.", flush=True)
             ctl.wait(args.watch * 3600)
         except SystemExit as e:
             ctl.update(state="error", message="The vision model had a problem; see the log.")

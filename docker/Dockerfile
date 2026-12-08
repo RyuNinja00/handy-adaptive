@@ -14,7 +14,9 @@ COPY trainer/trainer.py trainer/review.html /app/trainer/
 # delete videos it is the only copy of what was learned from them.
 ENV PYTHONUNBUFFERED=1 \
     HANDY_CACHE=/config/handy_cache \
-    HANDY_OUT=/config/motion_library.json
+    HANDY_OUT=/config/motion_library.json \
+    CONTROL_PORT=8765
+EXPOSE 8765
 VOLUME ["/config"]
 
 # tini passes `docker stop` through, so training is saved and stops cleanly.

@@ -60,7 +60,23 @@ Watch it with **Logs** on the Docker tab (or `docker logs -f handy-trainer`).
   renamed or copied aren't trained twice, and neither are ones whose videos you've deleted. A run that was stopped
   part-way carries on where it stopped. If you save a newer `labels.csv` for a video, it's applied again, with no new
   questions to the model.
+- **The library only counts finished videos.** One that was stopped part-way is left out until it's finished.
 - **A bad script** (unreadable, or under four moves) is counted and skipped; one broken file never stops the rest.
+
+## Pause and Resume
+
+Open the control page at `http://<server address>:8765/` (on Unraid, the container's **WebUI** link). It shows
+what the trainer is doing and has two buttons.
+
+- **Pause and save** stops at once. It writes `motion_library.json` from the videos that are **finished** (a
+  half-done video is left out of the library, but its progress is kept) and puts a dated copy in `exports/` next to
+  it. The page lists the copies for download. The newest 10 are kept.
+- **Resume** carries on where it stopped, with the half-done video continuing from its last saved slice.
+
+Pausing is remembered on disk. If the server or container restarts while paused, it **stays paused** until you press
+Resume. If it restarts without having been paused (a reboot, a power cut), it carries on by itself: progress is saved
+after every slice, so at most the slice in progress is repeated. The page has no password, so keep the port on your
+home network or Tailscale and don't forward it.
 
 Stopping is safe: `docker stop` (or Stop in Unraid) saves what's done and the next start carries on. If the
 vision model can't be reached the run stops with its error message; fix that and start it again.

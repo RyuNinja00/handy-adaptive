@@ -117,7 +117,7 @@ try:
 
     n1, out1 = auto("--vlm-url", URL, "--model", "m")
     check(len(analyses()) == 4, f"the four real pairs were trained, junk ignored ({len(analyses())} analyses)")
-    check("Found 6 video(s)" in out1 and "4 with a script" in out1 and "2 without" in out1, "one summary of what was found")
+    check("Found 6 video(s)" in out1 and "4 with a script" in out1 and "2 left out" in out1, "one summary of what was found")
     check("0 already trained" in out1 and "4 to train" in out1, "the summary says what will be trained")
     check(not re.search(r"(same|split|dotted)\.(mp4|mkv)\s*\+", out1) and "asking VLM" not in out1,
           "it does not print every pair or every slice")

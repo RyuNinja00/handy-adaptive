@@ -5,7 +5,7 @@ share, every folder in it, finds each video's script, and trains on the ones it 
 list what it finds. You get one summary, then one line per video as it trains.
 
 ```
-Found 412 video(s) in 87 folder(s): 380 with a script, 32 without (listed in /config/handy_cache/unpaired.txt).
+Found 412 video(s) in 87 folder(s): 380 with a script, 32 left out (listed in /config/handy_cache/unpaired.txt).
   322 already trained (skipped), 58 to train.
 [1/58] scene01.mp4
     done in 4:12  (blowjob 130s, handjob 90s)
@@ -53,9 +53,13 @@ Watch it with **Logs** on the Docker tab (or `docker logs -f handy-trainer`).
 
 - **Folders.** Every sub-folder of the share is searched. Hidden folders, `#recycle`, and the `._name` files macOS
   leaves on network shares are ignored.
-- **Pairing.** A video's script has the **same name** (capitals don't matter; `name.mp4.funscript` also works),
-  next to it or in any other folder. If there are several, the nearest wins. If two are equally near, or there's
-  none, the video is left out and listed in `unpaired.txt` in the results folder.
+- **Pairing.** A video's script has the **same name** (capitals and accent forms don't matter; `name.mp4.funscript`
+  also works). It must be in the **same folder**, or in a **parallel folder with the same name** (for example
+  `Videos/Creator/scene.mp4` and `Scripts/Creator/scene.funscript`), or be the **only** script with that name
+  anywhere. If it isn't clear, the video is left out and listed in `unpaired.txt` in the results folder: a wrong
+  pairing would teach the wrong motion, so it never guesses. A script is never shared by videos in different folders.
+- **Length check.** A script that runs more than 30 seconds past the end of its video can't be that video's script
+  (or is for a longer cut), so it isn't trained on and is listed in `unpaired.txt` with the reason.
 - **Already trained.** A video is recognised by what its script *does*, not its name or folder. Videos you've moved,
   renamed or copied aren't trained twice, and neither are ones whose videos you've deleted. A run that was stopped
   part-way carries on where it stopped. If you save a newer `labels.csv` for a video, it's applied again, with no new
@@ -107,6 +111,7 @@ the video, or as `<name>.labels.csv` in `handy_cache`, and start the container a
 - **"is not a folder (is the share mounted?)"**: check the `/data` path in the container settings.
 - **"The vision model had a problem"**: the message above it says what the server answered. Usually the PC is off,
   Ollama isn't listening on the network, or the model name is wrong.
-- **Videos missing from the count**: look in `unpaired.txt` in the results folder.
+- **Videos missing from the count**: look in `unpaired.txt` in the results folder. It says why each was left out.
+- **"folder(s) could not be read"**: the container's user can't open some folders; fix their permissions.
 - **Can't write to the results folder**: the container runs as Unraid's `nobody` user (99:100). Let that user write
   to the folder, or change `--user`.

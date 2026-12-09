@@ -93,6 +93,13 @@ In Marinara the games can show you pictures drawn by your own Marinara image con
 
 Otherwise the extension draws them through Marinara's own endpoints: `POST /api/characters/avatar-generation` (the endpoint that takes a full prompt and reference pictures), `POST /api/gallery/<chat>/upload` and `PATCH /api/chats/<chat>/messages/<message>/extra`. Your API keys stay in Marinara. The picture appears under the message straight away, and Marinara shows its own copy of the attachment the next time it loads the messages.
 
+**Using it together with Chroma Likeness.** Both extensions can be on at once. They share one ComfyUI (the same address, model files and FLUX.2 Klein settings), and they don't get in each other's way:
+
+- A reply that Handy Adaptive draws a picture for (its `img=` tag in a game) is marked on the message as it starts and again when the picture is attached. Chroma Likeness (4.4.3 and later) sees the mark and leaves that reply alone, so you get one picture, not two. If Handy's picture fails, the mark says so and Likeness may still picture the reply. Chroma Likeness also never shows `<handy …/>` tags to its writer.
+- Both write only what they change on the message (the pictures list and their own mark), not a whole old copy of it, so neither wipes the other's viewing links or notes. If Marinara finishes its own work and writes the message over a picture, Handy Adaptive looks again a few seconds later and puts its picture back.
+- Two pictures asked for at the same moment simply wait their turn in ComfyUI.
+- Pictures drawn by Likeness (for a story, or hearts of Marinara characters) and pictures drawn by Handy Adaptive (the cast of a game) are kept apart: each has its own hearts.
+
 ## Updating
 
 1. Download the new `dist/handy-adaptive-marinara.zip`.
@@ -100,6 +107,8 @@ Otherwise the extension draws them through Marinara's own endpoints: `POST /api/
 3. Any code change disables the extension until you approve the new fingerprint. Choose **Review and Run** again.
 
 Settings, calibration, setups, character styles and learned taste carry over. Version 0.15 disables the old global instruction book and creates a scoped book for each chat.
+
+**A dropped connection (a phone that sleeps).** Marinara keeps writing a reply even when your phone loses the connection, and shows it when you come back. Handy Adaptive does the same: if the reply stream breaks, it keeps looking at the chat for up to 10 minutes and, as soon as the saved reply is there and has stopped changing, runs its tags as usual. Nothing is run for a reply you stopped yourself, or once you have sent another message.
 
 ## Troubleshooting
 

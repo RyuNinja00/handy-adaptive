@@ -183,6 +183,7 @@ const server = http.createServer(async (req, res) => {
     if ((mm = p.match(/^\/api\/chats\/([^/]+)\/messages\/([^/]+)\/extra$/)) && m === 'PATCH') {
         const msg = (state.chats[mm[1]] || []).find((x) => x.id === mm[2]);
         if (!msg) return json(404, { error: 'Message not found' });
+        if (body?.handyPicture) (state.marks ||= []).push({ id: mm[2], state: body.handyPicture.state });
         msg.extra = { ...(msg.extra || {}), ...body }; return json(200, msg);
     }
     if ((mm = p.match(/^\/api\/chats\/([^/]+)$/)) && m === 'GET') return chatsMeta[mm[1]] ? json(200, chatsMeta[mm[1]]) : json(404, { error: 'Chat not found' });
@@ -222,6 +223,8 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         for (const t of finalContent.match(/.{1,8}/gs) || []) { res.write(`data: ${JSON.stringify({ type: 'token', data: t })}\n\n`); await new Promise((r) => setTimeout(r, 10)); }
         target.content = finalContent;
+        if (nx.cut) return res.destroy();   // the phone's connection dropped mid-reply: Marinara still saved the reply
+        if (nx.fail) { res.write('data: ' + JSON.stringify({ type: 'error', data: 'Generation was stopped before it finished.' }) + '\n\n'); return res.end(); }
         res.write('data: ' + JSON.stringify({ type: 'message_saved', data: target }) + '\n\n');
         res.write('data: {"type":"done"}\n\n'); return res.end();
     }
@@ -286,7 +289,8 @@ pg.on('console', (msg) => {   // …and the picture-failure check causes one exp
     if (msg.type() !== 'error' || /Failed to load resource: .*404/.test(msg.text())) return;
     if (/Failed to load resource: .*500/.test(msg.text()) && state.expected500 > 0) { state.expected500--; return; }
     if (/Failed to load resource: .*40[12]/.test(msg.text()) && state.expectedVenice > 0) { state.expectedVenice--; return; }
-    if (/127\.0\.0\.1:38765|ERR_CONNECTION_REFUSED/.test(msg.text()) && state.expectBridgeDown) return;   // no image bridge running here
+    if (/127\.0\.0\.1:38765|ERR_CONNECTION_REFUSED/.test(msg.text()) && state.expectBridgeDown) return;
+    if (/ERR_INCOMPLETE_CHUNKED_ENCODING/.test(msg.text()) && state.expectCut) return;   // the test drops a reply's connection on purpose   // no image bridge running here
     pageErrors.push(msg.text());
 });
 const waitFor = async (fn, what, ms = 6000) => {
@@ -390,6 +394,22 @@ try {
         await pg.evaluate(() => window.sendTurn({ chatId: 'chat1', continueMessageId: 'x' }));
         await new Promise((r) => setTimeout(r, 900));
         assert.ok(await running(), 'old stop tag must not re-run');
+    });
+    await step('a reply cut off by a dropped connection is still read once Marinara has saved it', async () => {
+        // a phone that sleeps mid-reply drops its stream; Marinara keeps generating and saves the reply
+        state.expectCut = true;
+        state.next = { mode: 'new', content: 'She slows right down. <handy stop/>', cut: true };
+        await pg.evaluate(() => window.sendTurn({ chatId: 'chat1', userMessage: 'keep going' }).catch(() => 'cut'));
+        assert.ok(await running(), 'nothing was confirmed on the stream itself');
+        await waitFor(async () => !(await running()), 'the saved reply was found and its stop tag ran', 15000);
+        await pg.evaluate(() => window.handyAdaptive.run({ act: 'cowgirl', intensity: 0.5 }));
+        await waitFor(running, 'manual start');
+    });
+    await step('a reply that was stopped on purpose is not picked up afterwards', async () => {
+        state.next = { mode: 'new', content: 'Half a reply <handy stop/>', fail: true };
+        await pg.evaluate(() => window.sendTurn({ chatId: 'chat1', userMessage: 'again' }).catch(() => 'cut'));
+        await new Promise((r) => setTimeout(r, 8500));   // longer than the catch-up needs to find a reply
+        assert.ok(await running(), 'a stopped reply must not move the device');
     });
     await step('switching chats stops the device; group chat characters are known', async () => {
         await pg.evaluate(() => { document.querySelector('#composer').dataset.chatId = 'chat2'; });
@@ -846,6 +866,13 @@ try {
         await waitFor(() => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'attached to her message');
         const att = state.chats.chat1.at(-1).extra.attachments[0];
         assert.equal(att.type, 'image'); assert.match(att.url, /^\/api\/gallery\/file\/chat1\//);
+        // the reply says a picture was drawn for it, first while drawing and then when it is there, so Chroma Likeness leaves it alone
+        const picMsg = state.chats.chat1.at(-1);
+        assert.deepEqual((state.marks || []).filter((x) => x.id === picMsg.id).map((x) => x.state), ['drawing', 'done']);
+        assert.equal(picMsg.extra.handyPicture.state, 'done');
+        // Marinara finishing its agents can write its own copy of the message over ours: the picture is put back
+        picMsg.extra = {};
+        await waitFor(() => picMsg.extra?.attachments?.length === 1 && picMsg.extra.attachments[0].url === att.url, 'a picture lost from the reply is put back', 12000);
         await waitFor(async () => (await pg.$$('#handy_pictures .handy-pic')).length === 1, 'thumbnail on the panel');
         assert.equal(await G(() => window.handyAdaptive.cast.all().dana.look), 'auburn bob, green eyes, freckles, curvy, 30s', 'her look is kept on the cast');
 
@@ -998,6 +1025,7 @@ try {
         await waitFor(() => pics() === n + 1, 'failed attempt');
         await waitFor(async () => /picture failed/.test(await pg.textContent('#handy_pic_status')), 'failure shown');
         state.imageFail = false;
+        assert.equal((state.marks || []).at(-1).state, 'failed', 'a picture that could not be drawn is marked failed, so Chroma Likeness may still picture the reply');
 
         // a new game session starts fresh, but a cast woman he ❤ comes back looking the same
         await pg.click('#handy_game_btn');

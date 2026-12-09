@@ -1422,9 +1422,12 @@ const images = {
         this.busy = job.sub.name; this.last = Date.now(); this.status = `🖼 drawing ${job.sub.name}…`; ui.refresh();
         try {
             const prompt = this.prompt(job);
+            const where = { chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex };
+            host.mark?.({ ...where, state: 'drawing' });   // other extensions (Chroma Likeness) leave this reply's picture to us
             const out = await host.generate({ prompt, negativePrompt: IMG_NEG, references: job.refs, chatId: job.chatId });
             let url = out.dataUrl, galleryId = null, warning = '';
             if (job.chatId) { try { ({ url, galleryId, warning } = await host.attach({ chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, dataUrl: out.dataUrl, prompt, title: `${job.sub.name}: ${job.what}`.slice(0, 120) })); } catch (e) { warning = `Picture drawn, but not saved: ${e.message}`; } }
+            if (warning && job.chatId) host.mark?.({ ...where, state: 'failed' });   // drawn but not on the reply: Likeness may still picture it
             if (session !== this.session) return;
             const shot = { id: `p${Date.now()}`, k: job.sub.k, name: job.sub.name, what: job.what, url, galleryId, referenceWarning: job.refs.length && !out.usedReferences ? out.warning : '', ref: (out.usedReferences ?? job.refs.length) > 0, at: Date.now() };
             this.session.shots.push(shot); if (this.session.shots.length > 24) this.session.shots.shift();
@@ -1435,6 +1438,7 @@ const images = {
             if (detail) { this.status = `🖼 ${detail}`; toast(detail, 'warning'); }
         } catch (e) {
             if (session !== this.session) return;
+            host.mark?.({ chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, state: 'failed' });
             this.status = `🖼 picture failed: ${e.message}`;
             this.note(`The picture of ${job.sub.name} could not be drawn (${String(e.message).slice(0, 80)}). Carry on without it.`);
             console.warn('[Handy] picture failed', e);

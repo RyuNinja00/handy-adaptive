@@ -1,4 +1,4 @@
-// Handy Adaptive v0.17.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
+// Handy Adaptive v0.17.1 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
 // (index.js, synth.js and charstyle.js unmodified + marinara/st-compat.js). Generated: do not edit.
 
 // ---- Marinara-managed timers: disabling the extension clears them all
@@ -289,9 +289,51 @@ function observeChat() {
     hadComposer = !!composer;
     if (composer) seenComposer = true;
 }
+// Gives one saved reply to the extension. `old` is what it already had of this message (Continue sends only the new part).
+async function handOver(chatId, m, old) {
+    handled.set(m.id, m.content);
+    scheduleImagePreview(m.id, m.content);
+    const text = old && m.content.startsWith(old) ? m.content.slice(old.length) : m.content;   // Continue: only the new part
+    const ch = scene.characters.find((c) => c.id === m.characterId);
+    const idx = mirror({ name: ch?.name || scene.name2 || 'Character', is_user: false, is_system: false, mes: text,
+        original_avatar: ch?.avatar, send_date: Date.now(), extra: { marinara: { chatId, messageId: m.id, swipeIndex: m.activeSwipeIndex } } });
+    eventSource.emit(eventTypes.MESSAGE_RECEIVED, idx);
+    try { await appendViewingLinks(chatId, m, scene.chat[idx]?.extra?.marinara?.links); }
+    catch (e) { compatToast(`Could not add the viewing link to this reply: ${e.message}`, 'warning'); }
+}
+// A closed stream is not a stopped reply. When a phone sleeps or the connection drops mid-reply, Marinara keeps
+// generating and saves the reply for the client to recover, so the reply still appears in the chat. Without this,
+// its <handy/> tags would never reach the extension and that reply would not move the device. So after a broken
+// stream the chat is checked until the reply shows up (and stops changing). A deliberate Stop never gets here: the
+// page aborts the request, or Marinara sends an "error" event.
+const CATCH_UP_MS = 10 * 60 * 1000, CATCH_UP_STEP = 3000;
+async function catchUp(chatId, before, current) {
+    const until = Date.now() + CATCH_UP_MS, last = new Map();
+    while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, CATCH_UP_STEP));
+        if (!current()) return;
+        let msgs;
+        try { msgs = await recent(chatId); } catch { continue; }   // still offline: keep trying
+        const ai = msgs.filter((m) => m && m.role === 'assistant' && typeof m.content === 'string' && m.content.trim())
+            .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+        const newest = ai[ai.length - 1];
+        const known = (m) => (handled.has(m.id) ? handled.get(m.id) : before.get(m.id));
+        // a new reply, or (swipe, Continue) the newest reply with different words than before the request
+        const found = ai.filter((m) => known(m) !== m.content && (!before.has(m.id) || m === newest));
+        const stable = found.filter((m) => last.get(m.id) === m.content);   // the same words twice in a row: it is finished
+        for (const m of ai) last.set(m.id, m.content);
+        if (!stable.length) continue;
+        for (const m of stable) {
+            if (!current()) return;
+            await handOver(chatId, m, known(m));
+        }
+        while (handled.size > 500) handled.delete(handled.keys().next().value);
+        return;
+    }
+}
 async function afterReply(res, chatId, before, current) {
     const saved = new Map();
-    let completed = false;
+    let completed = false, failed = false;
     try {
         const reader = res.body.getReader(), decoder = new TextDecoder();
         let pending = '';
@@ -302,15 +344,20 @@ async function afterReply(res, chatId, before, current) {
             const lines = pending.split('\n'); pending = lines.pop();
             for (const line of lines) {
                 if (!line.startsWith('data:')) continue;
-                const event = JSON.parse(line.slice(5));
+                let event; try { event = JSON.parse(line.slice(5)); } catch { continue; }
                 if (event.type === 'done') completed = true;
+                if (event.type === 'error') failed = true;   // stopped on purpose, or the reply could not be made
                 const row = event.data;
                 if (event.type === 'message_saved' && row?.role === 'assistant' && (!row.chatId || row.chatId === chatId))
                     saved.set(row.id, row.content);
             }
         }
-    } catch { return; }
-    if (!completed || !saved.size || !current()) return;
+    } catch (e) {
+        if (e?.name === 'AbortError') return;   // the user pressed Stop
+    }
+    if (!current()) return;
+    if (!completed && !failed) return catchUp(chatId, before, current);   // the connection broke: Marinara keeps going
+    if (!completed || !saved.size) return;
     await new Promise((r) => setTimeout(r, 400));
     if (!current()) return;
     let msgs;
@@ -320,15 +367,7 @@ async function afterReply(res, chatId, before, current) {
         if (!m || !saved.has(m.id) || m.role !== 'assistant' || typeof m.content !== 'string' || (saved.get(m.id) && saved.get(m.id) !== m.content)) continue;
         const old = handled.has(m.id) ? handled.get(m.id) : before.get(m.id);
         if (old === m.content) continue;
-        handled.set(m.id, m.content);
-        scheduleImagePreview(m.id, m.content);
-        const text = old && m.content.startsWith(old) ? m.content.slice(old.length) : m.content;   // Continue: only the new part
-        const ch = scene.characters.find((c) => c.id === m.characterId);
-        const idx = mirror({ name: ch?.name || scene.name2 || 'Character', is_user: false, is_system: false, mes: text,
-            original_avatar: ch?.avatar, send_date: Date.now(), extra: { marinara: { chatId, messageId: m.id, swipeIndex: m.activeSwipeIndex } } });
-        eventSource.emit(eventTypes.MESSAGE_RECEIVED, idx);
-        try { await appendViewingLinks(chatId, m, scene.chat[idx]?.extra?.marinara?.links); }
-        catch (e) { compatToast(`Could not add the viewing link to this reply: ${e.message}`, 'warning'); }
+        await handOver(chatId, m, old);
     }
     while (handled.size > 500) handled.delete(handled.keys().next().value);
 }
@@ -771,6 +810,13 @@ const imageHost = {
         if (!out || typeof out.image !== 'string' || !out.image.startsWith('data:image/')) throw new Error('the image connection returned no picture');
         return { dataUrl: out.image, connection: conn.name, usedReferences: refs.length, warning, ...(note ? { note } : {}) };
     },
+    // Says on the reply itself that a picture is being drawn for it (or could not be), so other extensions leave it alone.
+    async mark({ chatId, messageId, swipeIndex, state }) {
+        if (!chatId || !messageId) return;
+        const swipe = Number.isInteger(swipeIndex) ? '?swipeIndex=' + swipeIndex : '';
+        try { await mapi('PATCH', `/chats/${enc(chatId)}/messages/${enc(messageId)}/extra${swipe}`, { handyPicture: { state, at: Date.now() } }); }
+        catch (e) { console.warn('[Handy] could not mark the reply', e); }
+    },
     // Save to the chat's Gallery and attach under the message. → { url, galleryId }
     async attach({ chatId, messageId, swipeIndex, dataUrl, prompt = '', title = '' }) {
         // Marinara permits data: in img-src, but its connect-src blocks fetch(dataUrl).
@@ -788,17 +834,28 @@ const imageHost = {
         if (!r.ok) { let m = ''; try { m = (await r.json()).error || ''; } catch { /* not json */ } throw new Error(`saving to the Gallery failed (HTTP ${r.status}${m ? `: ${m}` : ''})`); }
         const saved = await r.json();
         if (messageId) {
-            try {
+            const entry = { type: 'image', url: saved.url, prompt: String(prompt).slice(0, 2000), galleryId: saved.id, name: title || 'picture', filename: title || 'picture' };
+            const swipe = Number.isInteger(swipeIndex) ? '?swipeIndex=' + swipeIndex : '';
+            // Read the message, add the picture if it is not there yet, write it back. Marinara merges the keys sent, so
+            // only `attachments` and the marker are written. `handyPicture` tells other extensions (Chroma Likeness) that
+            // this reply has its picture, so they do not draw a second one.
+            const put = async () => {
                 const msgs = await mapi('GET', `/chats/${enc(chatId)}/messages?limit=30`);
                 const msg = (Array.isArray(msgs) ? msgs : []).find((x) => x.id === messageId);
                 if (!msg) throw new Error('The original message is no longer among the recent messages');
                 if (Number.isInteger(swipeIndex) && msg.activeSwipeIndex !== swipeIndex) throw new Error('The active reply changed while drawing');
                 const extra = parseMaybe(msg.extra, {}) || {};
-                const attachments = [...(Array.isArray(extra.attachments) ? extra.attachments : []),
-                    { type: 'image', url: saved.url, prompt: String(prompt).slice(0, 2000), galleryId: saved.id, name: title || 'picture', filename: title || 'picture' }];
-                const swipe = Number.isInteger(swipeIndex) ? '?swipeIndex=' + swipeIndex : '';
-                await mapi('PATCH', `/chats/${enc(chatId)}/messages/${enc(messageId)}/extra${swipe}`, { attachments });
+                const have = Array.isArray(extra.attachments) ? extra.attachments : [];
+                if (have.some((a) => a?.url === saved.url)) return false;
+                await mapi('PATCH', `/chats/${enc(chatId)}/messages/${enc(messageId)}/extra${swipe}`, { attachments: [...have, entry], handyPicture: { state: 'done', at: Date.now() } });
+                return true;
+            };
+            try {
+                await put();
                 if (chatId === scene.chatId) previews.show(messageId, saved.url, title);
+                // Marinara can still be finishing the reply (agents, trackers) and then write its own copy of the message
+                // over ours, which would drop the picture. Look again shortly after, and put it back if that happened.
+                setTimeout(() => put().then((again) => { if (again) console.warn('[Handy] the picture was lost from the reply and has been put back'); }, (e) => console.warn('[Handy] picture check', e)), 5000);
             } catch (e) { return { url: saved.url, galleryId: saved.id, warning: `Picture saved in the Gallery but could not be attached to the reply (${e.message}).` }; }
         }
         return { url: saved.url, galleryId: saved.id };
@@ -2916,9 +2973,12 @@ const images = {
         this.busy = job.sub.name; this.last = Date.now(); this.status = `🖼 drawing ${job.sub.name}…`; ui.refresh();
         try {
             const prompt = this.prompt(job);
+            const where = { chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex };
+            host.mark?.({ ...where, state: 'drawing' });   // other extensions (Chroma Likeness) leave this reply's picture to us
             const out = await host.generate({ prompt, negativePrompt: IMG_NEG, references: job.refs, chatId: job.chatId });
             let url = out.dataUrl, galleryId = null, warning = '';
             if (job.chatId) { try { ({ url, galleryId, warning } = await host.attach({ chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, dataUrl: out.dataUrl, prompt, title: `${job.sub.name}: ${job.what}`.slice(0, 120) })); } catch (e) { warning = `Picture drawn, but not saved: ${e.message}`; } }
+            if (warning && job.chatId) host.mark?.({ ...where, state: 'failed' });   // drawn but not on the reply: Likeness may still picture it
             if (session !== this.session) return;
             const shot = { id: `p${Date.now()}`, k: job.sub.k, name: job.sub.name, what: job.what, url, galleryId, referenceWarning: job.refs.length && !out.usedReferences ? out.warning : '', ref: (out.usedReferences ?? job.refs.length) > 0, at: Date.now() };
             this.session.shots.push(shot); if (this.session.shots.length > 24) this.session.shots.shift();
@@ -2929,6 +2989,7 @@ const images = {
             if (detail) { this.status = `🖼 ${detail}`; toast(detail, 'warning'); }
         } catch (e) {
             if (session !== this.session) return;
+            host.mark?.({ chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, state: 'failed' });
             this.status = `🖼 picture failed: ${e.message}`;
             this.note(`The picture of ${job.sub.name} could not be drawn (${String(e.message).slice(0, 80)}). Carry on without it.`);
             console.warn('[Handy] picture failed', e);

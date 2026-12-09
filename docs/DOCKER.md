@@ -23,7 +23,51 @@ Library saved to /config/motion_library.json. Import it in Handy Adaptive.
 - **A folder for the results**, such as `/mnt/user/appdata/handy-trainer`. It holds `handy_cache` (everything
   learned) and `motion_library.json`. **Back it up**: once you delete a video, its training exists only there.
 
-## Set it up (once)
+## Set it up: one command
+
+Open the Unraid terminal (the `>_` button at the top right of the Unraid page). It needs two things from you:
+the address of the PC that runs the vision model, and a read-only GitHub token (this repository is private, so
+the server has to prove it may download it).
+
+**1. Make a token (once).** On GitHub: Settings → Developer settings → Personal access tokens → Fine-grained
+tokens → Generate new token. Under *Repository access* choose **Only select repositories** and pick
+`handy-adaptive`. Under *Permissions → Repository permissions* set **Contents** to **Read-only**. Pick an expiry
+you are comfortable with, generate it, and copy it (it starts with `github_pat_`).
+
+**2. Paste this** in the Unraid terminal, with your token and your PC's address (Ollama's port is 11434):
+```
+export GITHUB_TOKEN=github_pat_PASTE_YOURS_HERE
+export VLM_URL=192.168.1.50:11434
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" https://raw.githubusercontent.com/RyuNinja00/handy-adaptive/main/docker/install-unraid.sh | sh
+```
+If you leave out `VLM_URL` the installer asks for it. The model name is `gemma4` unless you also set
+`VLM_MODEL` (the name `ollama list` shows).
+
+That is all. The installer checks Docker and your **Private** share, downloads the newest code, builds the image,
+starts the container with the right folders, and prints the address of the Pause / Resume page. It also adds the
+**WebUI** link on the Unraid Docker tab. The first build takes a few minutes. It does not print every video: you
+see the same summary and one line per video as below.
+
+It remembers your answers (and the token, in `/mnt/user/appdata/handy-trainer/install.env`, readable only by
+root). To **update** later, or to start it again after a reboot, run:
+```
+sh /mnt/user/appdata/handy-trainer/install.sh
+```
+That downloads the newest code, rebuilds, and replaces the container. Your training is never touched. Other
+forms: add `--reconfigure` to change the model address, model name, share, port or rescan hours, or `--remove`
+to delete the container and image (your training stays in `/mnt/user/appdata/handy-trainer`).
+
+Things to know:
+- Defaults: share `/mnt/user/Private`, results in `/mnt/user/appdata/handy-trainer`, page on port `8765`. Change
+  them with `SHARE=…`, `PORT=…` (before the `curl` line) or `--reconfigure`.
+- `WATCH_HOURS=6` keeps the container running and looks for new videos every 6 hours; Docker then also
+  restarts it after a reboot (restart policy "unless stopped"). With the default (0) it trains once and stops, so after a reboot run the update
+  command above to carry on (a paused run stays paused until you press Resume).
+- If the PC is off or Ollama does not answer, the installer says so and still starts the container; the trainer
+  stops with the same message until the PC is ready, and you run the update command again.
+- The token only needs to stay valid for updates. If it expires, make a new one and run the install lines again.
+
+### Set it up by hand instead
 
 1. Copy this repository to the server: download it as a ZIP from GitHub and unzip it to, say,
    `/mnt/user/appdata/handy-adaptive-src`. (If the server has `git`, clone it instead.)

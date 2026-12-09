@@ -1,7 +1,8 @@
 <?xml version="1.0"?>
 <!-- Unraid template. Save as /boot/config/plugins/dockerMan/templates-user/my-handy-trainer.xml, then
      Docker tab > Add Container > pick "handy-trainer" from the template list.
-     First build the image once from the Unraid terminal (see docs/DOCKER.md). -->
+     First build the image once from the Unraid terminal (see docs/DOCKER.md). The one-command
+     installer (docker/install-unraid.sh) does all of this for you and is easier. -->
 <Container version="2">
   <Name>handy-trainer</Name>
   <Repository>handy-trainer</Repository>

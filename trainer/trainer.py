@@ -1672,6 +1672,41 @@ def acts_step(cache):
     return window
 
 
+def normalize_vlm_url(u):
+    """What you typed -> the server's /v1 address: adds http:// and /v1 when they were left off."""
+    u = u.strip().strip('"').rstrip("/")
+    if not u.lower().startswith(("http://", "https://")):
+        u = "http://" + u
+    return u if u.endswith("/v1") else u + "/v1"
+
+
+def ask_secret(prompt):
+    """Ask without showing what is typed (falls back to a normal question where that is not possible)."""
+    try:
+        import getpass
+        return getpass.getpass(f"{prompt}: ").strip().strip('"')
+    except Exception:  # noqa: BLE001
+        return ask(prompt, "")
+
+
+def unlock_server(url, api_key=""):
+    """The server answered 401/403: ask for its API key (up to 3 tries). Returns (url, models, key), or (None, [], key)."""
+    print("  In LM Studio this is under Developer > Server Settings (the API key / authentication setting).")
+    print("  Tip: to skip this question next time, set the VLM_API_KEY variable before starting the trainer.")
+    for _ in range(3):
+        key = ask_secret("  API key (press Enter to skip the vision model)")
+        if not key:
+            return None, [], api_key
+        try:
+            return url, list_models(url, key), key
+        except urllib.error.HTTPError as e:
+            print(f"  ! That key was not accepted ({e}). Check it and try again." if e.code in (401, 403) else f"  ! Couldn't use {url}: {e}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! Couldn't reach {url}: {e}")
+            break
+    return None, [], api_key
+
+
 def wizard():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     print("=" * 64)
@@ -1763,26 +1798,46 @@ def wizard():
     # 2. model server
     print("\nStep 2/5  Vision model")
     url, models = None, []
+    api_key = os.environ.get("VLM_API_KEY", "")
+    locked = None
     servers = ([("your server", os.environ["VLM_URL"])] if os.environ.get("VLM_URL") else []) + SERVERS
     for name, u in servers:
         try:
-            models = list_models(u)
+            models = list_models(u, api_key)
             url = u
             print(f"  Found {name} at {u}")
             break
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403) and not locked:
+                locked = (name, u)
         except Exception:  # noqa: BLE001
             continue
+    if not url and locked:
+        print(f"  Found {locked[0]} at {locked[1]}, but it wants an API key.")
+        url, models, api_key = unlock_server(locked[1], api_key)
     if not url:
         print("  No model server found. In LM Studio: open the Developer tab (green >_ icon),")
         print("  load your vision model, and switch the server Status to Running.")
-        u = ask("  Server URL (or press Enter to skip the vision model and use only your own labels)", "")
-        if u:
-            url = u.rstrip("/") + ("" if u.rstrip("/").endswith("/v1") else "/v1")
+        while True:
+            u = ask("  Server URL (or press Enter to skip the vision model and use only your own labels)", "")
+            if not u:
+                break
+            u = normalize_vlm_url(u)
             try:
-                models = list_models(url)
+                models = list_models(u, api_key)
+                url = u
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    print(f"  {u} wants an API key.")
+                    url, models, api_key = unlock_server(u, api_key)
+                    if url:
+                        break
+                else:
+                    print(f"  ! Couldn't use {u}: {e}")
             except Exception as e:  # noqa: BLE001
-                print(f"  ! Couldn't reach {url}: {e}")
-                return
+                print(f"  ! Couldn't reach {u}: {e}")
+            print("  Check the address (LM Studio shows it on the Developer tab) and try again.")
     model = ""
     if url:
         models = [m for m in models if "embed" not in m.lower()]
@@ -1804,7 +1859,7 @@ def wizard():
     # 4. analyze
     args = argparse.Namespace(
         script=None, labels_csv=None, labels=None, window=window, frames=4, width=640, vlm_notes=False,
-        cache=cache, vlm_url=url or "", model=model, api_key="", timeout=300)
+        cache=cache, vlm_url=url or "", model=model, api_key=api_key if url else "", timeout=300)
     if url:
         print("  Testing that the model accepts images...", end="", flush=True)
         err = self_test(args)

@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.17.3.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.17.4.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -313,7 +313,7 @@ If your server needs a key, add `--api-key YOURKEY`.
 ### Easy way: guided mode (recommended)
 
 1. **Start your model server.**
-   - **LM Studio:** download your vision model. Then open the **Developer** tab (the green `>_` icon on the left), load the model at the top, and switch **Status** to **Running**. To check, open `http://localhost:1234/v1/models` in a browser. It should list your model.
+   - **LM Studio:** download your vision model. Then open the **Developer** tab (the green `>_` icon on the left), load the model at the top, and switch **Status** to **Running**. To check, open `http://localhost:1234/v1/models` in a browser. It should list your model. If you turned on LM Studio's API key (authentication) setting, the trainer finds the server, says it wants a key, and asks you to paste it (nothing shows as you type). To skip that question every time, set the `VLM_API_KEY` variable before starting it. If the trainer can't find the server (LM Studio uses port 1234 unless you changed it), type its address when asked, for example `127.0.0.1:1234`: `http://` and `/v1` are added for you.
    - **Ollama:** just make sure Ollama is running.
 2. **Put your videos and scripts** in the `training` folder inside `handy-adaptive` (Part 8), or keep them where they are and give the trainer that folder in the next step.
 3. **Start the trainer:**

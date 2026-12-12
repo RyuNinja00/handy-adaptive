@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.17.1.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.17.2.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -298,6 +298,8 @@ If your server needs a key, add `--api-key YOURKEY`.
      scene03.webm      scene03.funscript
    ```
    Supported video types: mp4, mkv, webm, mov, avi, m4v, wmv.
+
+   **They don't have to be in one folder.** In guided mode the trainer searches every sub-folder of the folder you give it. A video's script is the one with the **same name** (capitals and `name.mp4.funscript` don't matter) in the **same folder**, or in a **parallel folder with the same name** (`Videos/Creator/scene.mp4` and `Scripts/Creator/scene.funscript`), or the **only** script with that name anywhere. If that isn't clear (two equally close scripts, or none), the video is left out rather than guessed, because a wrong pairing teaches the wrong motion. Hidden folders, `#recycle` and the `._` files macOS leaves on network drives are ignored.
 3. Choose good examples:
    - **Hand-made, well-synced scripts.** Auto-generated or out-of-sync scripts teach the wrong motion.
    - **Variety over volume.** Several different videos and scripters per act beat one long video.
@@ -313,13 +315,13 @@ If your server needs a key, add `--api-key YOURKEY`.
 1. **Start your model server.**
    - **LM Studio:** download your vision model. Then open the **Developer** tab (the green `>_` icon on the left), load the model at the top, and switch **Status** to **Running**. To check, open `http://localhost:1234/v1/models` in a browser. It should list your model.
    - **Ollama:** just make sure Ollama is running.
-2. **Put your videos and scripts** in the `training` folder inside `handy-adaptive` (Part 8).
+2. **Put your videos and scripts** in the `training` folder inside `handy-adaptive` (Part 8), or keep them where they are and give the trainer that folder in the next step.
 3. **Start the trainer:**
    - **Windows:** double-click **`Train.bat`** in the `handy-adaptive` folder.
    - **macOS:** double-click **`train.command`**. The first time, you may need to right-click it and choose Open.
    - **Any system:** open a terminal in the `trainer` folder and run `python trainer.py` (Windows) or `python3 trainer.py` (Mac/Linux) with **no options**.
 4. **Answer the questions.** Before analyzing, it sends one test image to check the model can read images, and explains any problem.
-   - **Folder:** press Enter to use the `training` folder, or paste another path. It lists which videos have a matching script.
+   - **Folder:** press Enter to use the `training` folder, or paste the path of any folder (for example `D:\My Library`). It searches **every folder inside it**, so your videos and scripts can be spread over many sub-folders, and a script can be in a different folder from its video as long as it has the same name and sits in a matching folder (see below). It prints one summary (how many videos, how many have a script, how many are already trained) instead of listing everything (a small library is listed in full). Videos it can't pair with a script are left out and listed, with the reason, in `handy_cache\unpaired.txt`.
    - **Model:** it finds LM Studio or Ollama on its own and lists your models. Type the number of your **vision** model.
    - **Your own acts (optional):** it shows the act list and asks whether you want to add any. If you do, type each name (for example `gag_hold` or `head_licking`) and a description. See [Your own acts](#your-own-acts) below.
    - **Acts that need a better description:** on later runs it lists acts with few examples, scattered examples, or ones the vision model keeps getting wrong, and asks you for more detail. Press Enter to skip any of them.

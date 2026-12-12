@@ -1709,15 +1709,6 @@ def wizard():
         if not total:
             print(f"  No videos ({', '.join(e.lstrip('.') for e in VIDEO_EXT)}) found in {folder} or the folders inside it. Try another folder.")
             continue
-        # a script that runs far past the end of its video is for another video (or a longer cut): leave it out
-        keep = []
-        for v, sc in pairs:
-            over = script_overrun(v, sc)
-            if over:
-                unpaired.append((v, f"its script ({sc}) runs {over / 60:.1f} min past the end of the video"))
-            else:
-                keep.append((v, sc))
-        pairs = keep
         index = trained_index(cache)
         todo, trained_already, bad, seen = [], 0, 0, set()
         for v, sc in pairs:
@@ -1732,6 +1723,20 @@ def wizard():
                     trained_already += 1
                 else:
                     todo.append((v, sc))
+        # a script that runs far past the end of its video is for another video (or a longer cut): leave it out.
+        # Only the ones still to train are checked (it reads each video's length, which is slow over a network).
+        if todo:
+            print(f"  Checking {len(todo)} script(s) against their video lengths...", flush=True)
+        keep, dropped = [], set()
+        for v, sc in todo:
+            over = script_overrun(v, sc)
+            if over:
+                unpaired.append((v, f"its script ({sc}) runs {over / 60:.1f} min past the end of the video"))
+                dropped.add((v, sc))
+            else:
+                keep.append((v, sc))
+        todo = keep
+        pairs = [pr for pr in pairs if pr not in dropped]
         print(f"  Found {total} video(s) in {folders} folder(s): {len(pairs)} with a script"
               + (f", {len(unpaired)} left out" if unpaired else "") + (f", {bad} with an unusable script" if bad else "") + ".")
         if len(todo) + trained_already <= 12:
@@ -1936,19 +1941,28 @@ def scan_pairs(roots):
     return pairs, unpaired, folders, unreadable
 
 
+def _tool_text(cmd):
+    """Run ffprobe/ffmpeg and return (stdout, stderr) as text. Decoded as UTF-8 and never strict: on Windows the
+    default is cp1252, and a file name or tag with an unusual character made reading the output fail."""
+    r = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    return r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+
 def video_seconds(path):
     """Length of a video in seconds, or None if it can't be read. Uses ffprobe; if only ffmpeg is installed
     (some builds ship without ffprobe) it reads the "Duration:" line ffmpeg prints."""
     try:
         if shutil.which("ffprobe"):
-            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-                                 capture_output=True, text=True, timeout=60).stdout.strip()
-            if out:
-                return float(out)
-        err = subprocess.run(["ffmpeg", "-hide_banner", "-i", path], capture_output=True, text=True, timeout=60).stderr
+            out = _tool_text(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path])[0].strip()
+            try:
+                if out:
+                    return float(out)
+            except ValueError:                  # ffprobe printed something else: read ffmpeg's Duration line instead
+                pass
+        err = _tool_text(["ffmpeg", "-hide_banner", "-i", path])[1]
         m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
         return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         return None
 
 

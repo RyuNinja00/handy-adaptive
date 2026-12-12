@@ -1561,25 +1561,35 @@ def ask(prompt, default=""):
     return v or default
 
 
-def run_analyze(args, inputs):
-    """Analyse every video. Returns how many finished, or None if you stopped it (progress is saved)."""
+def run_analyze(args, inputs, pairs=None, base=None):
+    """Analyse every video. Returns how many finished, or None if you stopped it (progress is saved).
+    `pairs` is a list of (video, script) already worked out (guided mode, which searches every sub-folder); `base` is
+    the folder they are shown relative to."""
     vids = []
     for p in inputs:
         if os.path.isdir(p):
             vids += sorted(f for f in glob.glob(os.path.join(p, "*")) if f.lower().endswith(VIDEO_EXT))
         else:
             vids.append(p)
+    if pairs is not None:
+        vids = [v for v, _ in pairs]
+        found = dict(pairs)
     done = 0
     with STOP:
         if STOP._tty or STOP._win:
             print("  >> Press S at any time to stop. Everything so far is saved; run again to carry on. <<\n")
         try:
-            for v in vids:
-                s = args.script if getattr(args, "script", None) and len(vids) == 1 else find_script(v)
-                if not s:
-                    print(f"- {os.path.basename(v)}: no matching .funscript (needs the same name), skipping")
-                    continue
-                print(f"- {os.path.basename(v)}  +  {os.path.basename(s)}")
+            for i, v in enumerate(vids, 1):
+                if pairs is not None:
+                    s = found[v]
+                    shown = os.path.relpath(v, base) if base else os.path.basename(v)
+                    print(f"[{i}/{len(vids)}] {shown}  +  {os.path.basename(s)}")
+                else:
+                    s = args.script if getattr(args, "script", None) and len(vids) == 1 else find_script(v)
+                    if not s:
+                        print(f"- {os.path.basename(v)}: no matching .funscript (needs the same name), skipping")
+                        continue
+                    print(f"- {os.path.basename(v)}  +  {os.path.basename(s)}")
                 if analyze(args, v, s):
                     done += 1
         except StopRequested:
@@ -1676,13 +1686,14 @@ def wizard():
         print("    Linux:    sudo apt install ffmpeg")
         return
 
-    # 1. training folder
+    # 1. training folder: one folder, every sub-folder is searched; a script may be in a different folder from its video
     default_dir = os.path.join(root, "training")
-    print("\nStep 1/5  Training folder")
-    print("  Put each video next to its .funscript with the SAME name, e.g.")
-    print("  scene01.mp4 + scene01.funscript")
+    cache = os.path.join(root, "handy_cache")
+    print("\nStep 1/5  Folder with your videos and scripts")
+    print("  Give the top folder. Every folder inside it is searched, and a video's script may be in a")
+    print("  different folder from the video. They need the SAME name, e.g. scene01.mp4 + scene01.funscript.")
     while True:
-        folder = os.path.abspath(ask("  Folder with your videos", default_dir))
+        folder = os.path.abspath(ask("  Folder", default_dir))
         if not os.path.isdir(folder):
             if folder == default_dir and ask(f"  {folder} doesn't exist. Create it? (y/n)", "y").lower().startswith("y"):
                 os.makedirs(folder)
@@ -1690,11 +1701,56 @@ def wizard():
                 return
             print("  That folder doesn't exist, try again.")
             continue
-        vids = [f for f in sorted(os.listdir(folder)) if f.lower().endswith(VIDEO_EXT)]
-        pairs = [v for v in vids if find_script(os.path.join(folder, v))]
-        print(f"  Found {len(vids)} video(s), {len(pairs)} with a matching .funscript.")
-        for v in vids:
-            print(f"    {'OK ' if v in pairs else '-- no script:'} {v}")
+        print("  Searching...", flush=True)
+        pairs, unpaired, folders, unreadable = scan_pairs([folder])
+        total = len(pairs) + len(unpaired)
+        if unreadable:
+            print(f"  ! {len(unreadable)} folder(s) could not be read (permissions?), e.g. {unreadable[0]}")
+        if not total:
+            print(f"  No videos ({', '.join(e.lstrip('.') for e in VIDEO_EXT)}) found in {folder} or the folders inside it. Try another folder.")
+            continue
+        # a script that runs far past the end of its video is for another video (or a longer cut): leave it out
+        keep = []
+        for v, sc in pairs:
+            over = script_overrun(v, sc)
+            if over:
+                unpaired.append((v, f"its script ({sc}) runs {over / 60:.1f} min past the end of the video"))
+            else:
+                keep.append((v, sc))
+        pairs = keep
+        index = trained_index(cache)
+        todo, trained_already, bad, seen = [], 0, 0, set()
+        for v, sc in pairs:
+            state_, fp = pair_status(argparse.Namespace(cache=cache), v, sc, index)
+            if state_ == "bad":
+                bad += 1
+            elif fp in seen:                    # a copy of a script already counted (same motion)
+                continue
+            else:
+                seen.add(fp)
+                if state_ == "done":
+                    trained_already += 1
+                else:
+                    todo.append((v, sc))
+        print(f"  Found {total} video(s) in {folders} folder(s): {len(pairs)} with a script"
+              + (f", {len(unpaired)} left out" if unpaired else "") + (f", {bad} with an unusable script" if bad else "") + ".")
+        if len(todo) + trained_already <= 12:
+            for v, sc in pairs:
+                print(f"    {os.path.relpath(v, folder)}  +  {os.path.relpath(sc, folder)}")
+        if unpaired:
+            os.makedirs(cache, exist_ok=True)
+            report_path = os.path.join(cache, "unpaired.txt")
+            with open(report_path, "w", encoding="utf-8") as f:
+                f.write("Videos that were not used because no script clearly belongs to them. Put the .funscript in the same "
+                        "folder as the video (or a parallel folder with the same name) and give it the same name.\n\n"
+                        + "\n".join(f"{v}\n    {why}" for v, why in unpaired) + "\n")
+            for v, why in unpaired[:5]:
+                print(f"    -- left out: {os.path.relpath(v, folder)} ({why.split(': ')[0]})")
+            if len(unpaired) > 5:
+                print(f"    ... and {len(unpaired) - 5} more")
+            print(f"  The full list, with the reasons, is in {report_path}")
+        if trained_already:
+            print(f"  {trained_already} already trained (skipped), {len(todo)} to train.")
         if pairs:
             break
         print("  No usable pairs. Check the names match, then try again.")
@@ -1738,7 +1794,6 @@ def wizard():
         print(f"  Using {model}")
 
     # 3. acts and detail
-    cache = os.path.join(root, "handy_cache")
     window = acts_step(cache)
 
     # 4. analyze
@@ -1756,7 +1811,11 @@ def wizard():
 
     print("\nStep 4/5  Analyzing")
     print(f"  This asks the model about every {window:g} s of video, so it can take a while.")
-    result = run_analyze(args, [folder])
+    if todo:
+        result = run_analyze(args, [folder], pairs=todo, base=folder)
+    else:
+        print("  Everything in this folder is already trained.")
+        result = trained_already
     if result is None:
         return
     if not result:

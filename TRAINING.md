@@ -52,6 +52,8 @@ Tips for good examples:
 
 ## 3. Analyze
 
+Guided mode (`Train.bat`, `train.command`, or `python trainer.py` with no options) asks for **one folder** and searches every sub-folder of it. A script may sit in a different folder from its video (same name, in a matching folder, or the only one with that name). Videos it can't pair are left out and listed in `handy_cache/unpaired.txt`. The `analyze` command below works on one folder at a time.
+
 ```
 cd trainer
 python3 trainer.py analyze ../training --model <model name>

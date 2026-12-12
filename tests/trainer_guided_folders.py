@@ -175,6 +175,39 @@ try:
     first = r.stdout.split("Step 2/5")[0]
     check("past the end of the video" in first and "No usable pairs" in first,
           "a script much longer than its video is not used, and it asks for a folder again")
+    # Windows: ffprobe/ffmpeg printed a byte the PC's text encoding (cp1252) cannot read, and the length check crashed
+    # with "expected string or bytes-like object, got NoneType". Fake tools that print such a byte must not crash it.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("trainer_under_test", T)
+    tr = importlib.util.module_from_spec(spec); spec.loader.exec_module(tr)
+    fake = os.path.join(W, "fakebin"); os.makedirs(fake)
+    with open(os.path.join(fake, "ffmpeg"), "w") as f:
+        f.write("#!/bin/sh\nprintf 'bad \\220 byte\\n  Duration: 00:02:03.50, start: 0\\n' >&2\nexit 1\n")
+    os.chmod(os.path.join(fake, "ffmpeg"), 0o755)
+    old_path = os.environ["PATH"]
+    try:
+        os.environ["PATH"] = fake                              # no ffprobe: the ffmpeg "Duration:" line is used
+        got = tr.video_seconds("x.mp4")
+        check(got == 123.5, f"ffmpeg's Duration line is read even when its output has an unreadable byte ({got})")
+        with open(os.path.join(fake, "ffprobe"), "w") as f:
+            f.write("#!/bin/sh\nprintf '\\220\\n'\nexit 0\n")
+        os.chmod(os.path.join(fake, "ffprobe"), 0o755)
+        got = tr.video_seconds("x.mp4")
+        check(got == 123.5, f"ffprobe output that is only an unreadable byte falls back to ffmpeg ({got})")
+        check(tr.script_overrun("x.mp4", os.path.join(W, "nope.funscript")) == 0, "a missing script is not an error")
+    finally:
+        os.environ["PATH"] = old_path
+
+    # the length check only runs for pairs still to train (it is slow over a network share)
+    probe = ("import importlib.util,sys,io;spec=importlib.util.spec_from_file_location('t',sys.argv[1]);"
+             "t=importlib.util.module_from_spec(spec);spec.loader.exec_module(t);n=[];orig=t.video_seconds;"
+             "t.video_seconds=lambda p:(n.append(p),orig(p))[1];sys.stdin=io.StringIO(sys.argv[2]+'\\n'+'\\n'*3+'n\\n1\\nn\\nn\\n');"
+             "t.wizard();print('LENGTH_CHECKS',len(n))")
+    r = subprocess.run([sys.executable, "-c", probe, T, LIB], capture_output=True, text=True, env=ENV, timeout=300)
+    check("LENGTH_CHECKS 0" in r.stdout and "Checking" not in r.stdout, "trained pairs are not length-checked again")
+    video(P("Creator D", "newer.mp4"), "orange"); script(P("Creator D", "newer.funscript"), 12)
+    r = subprocess.run([sys.executable, "-c", probe, T, LIB], capture_output=True, text=True, env=ENV, timeout=300)
+    check("Checking 1 script(s)" in r.stdout and "LENGTH_CHECKS 1" in r.stdout, "only the new pair is length-checked")
     print("ALL OK")
 finally:
     srv.shutdown()

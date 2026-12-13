@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.18.0.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.19.0.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -310,7 +310,9 @@ If your server needs a key, add `--api-key YOURKEY`.
 
 ## Part 9 — Run the analysis
 
-For existing training, use **Recheck.bat** to revisit finished pairs. For model comparisons use **Benchmark.bat** after saving checked rows. See [the accuracy guide](../TRAINING.md#testing-label-accuracy-on-windows) for test design, evidence requirements and privacy.
+For the two-model trainer, use **Hybrid.bat** and follow [the setup and comparison guide](../TRAINING.md#hybrid-trainer-on-windows). Choose option 1 to revisit existing predictions.
+
+For standard training, use **Recheck.bat** to revisit finished pairs. For model comparisons use **Benchmark.bat** after saving checked rows. See [the accuracy guide](../TRAINING.md#testing-label-accuracy-on-windows) for test design, evidence requirements and privacy.
 
 ### Easy way: guided mode (recommended)
 

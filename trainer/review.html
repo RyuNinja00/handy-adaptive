@@ -261,7 +261,7 @@ function renderRows() {
       ${idle ? '<span class="hint">still / no strokes</span>' : `<select data-act="${i}" title="Act">${actOptions(r.act)}</select>`}
       ${idle ? '<span></span>' : `<span class="tools"><label class="check ${r.checked ? 'on' : ''}" title="Checked: saved as your label"><input type="checkbox" data-check="${i}" ${r.checked ? 'checked' : ''} hidden>✓ ${r.checked ? 'checked' : 'check'}</label>
         <button data-merge="${i}" title="Merge with the next row" ${i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
-      <div class="meta">${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span></div>
+      <div class="meta">${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
       ${idle ? '' : `<input type="text" class="notes" data-notes="${i}" value="${esc(r.notes)}" placeholder="Notes: what's happening (helps the AI)">`}
     </div>`;
   }).join('') || '<div class="empty">Nothing to show.</div>';

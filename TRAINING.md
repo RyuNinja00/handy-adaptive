@@ -2,6 +2,46 @@
 
 The goal: when a scene turns into, say, a blowjob, the device should move like one, with the uneven rhythm, the tip focus and the occasional deep stroke or pause. It shouldn't run a canned loop. You teach this with videos you already have good hand-made scripts for.
 
+## Hybrid trainer on Windows
+
+Use **Hybrid.bat** for the two-model pipeline. The standard launchers still work without PyTorch. This update changes training only. Your current Marinara installation can import the result.
+
+1. Extract the full versioned ZIP in a short, writable path such as `C:\Handy\Hybrid`. Keep your old installation intact. Install 64-bit Python 3.12 and FFmpeg if needed. The setup supports Python 3.10 to 3.13.
+2. Launch **Hybrid.bat** and start with **1 CPU**. This keeps GPU memory available for your vision model. Setup creates a private Python environment in `.hybrid`, installs dependencies and downloads about 1.22 GB of model weights. It verifies SHA-256 hashes and runs a synthetic image test. Allow several GB of free space. Setup requires internet access. Model inference uses the downloaded local weights.
+3. Start your local LM Studio server on port 1234, load a vision model, and check the address the trainer displays. The launcher sets VLM_URL to localhost. Guided discovery also tries other local servers and can ask you for an address. Using a remote endpoint sends sampled frames to that endpoint.
+4. Choose **1 Recheck** for previously processed videos, or **2 Train new pairs** for a fresh trial. Select a small folder with matched videos and scripts. Choose **Very detailed (3 seconds)** for brief oral or posture changes. This costs more inference time. Use 5 seconds for longer scenes.
+5. Watch the review rows. Check representative correct labels as well as errors. Save your edits and build the library. Import **motion_library.json** into Handy Adaptive. A label needs usable motion before it appears in the library.
+6. Reopen **Hybrid.bat**, choose **3 Benchmark**, and select the same vision model. You get both decisions on the same reviewed windows. The report in `.hybrid/comparison-*.json` contains aggregate metrics, the model identifier and sample ID. It omits frames, paths and notes. No training data is changed.
+7. Use **4 Review** for corrections or **5 Repair** to change devices. CUDA mode uses the PyTorch CUDA 12.8 build and requires a compatible NVIDIA driver plus free VRAM alongside the vision model. Return to CPU mode if either model runs out of memory.
+
+**Existing training.** To preserve checked labels while experimenting, copy the old handy_cache into the extracted folder and use option 1. Do not copy the old Python environment. Unchecked guesses in labels CSVs are treated as human input, so verify them first. Completed files outside the selected folder remain in the cache and contribute to the build. A clean trial should start with an empty cache and no labels CSVs. Do not run two trainers on the same cache.
+
+### What the two models decide
+
+The [JAV act classifier](https://huggingface.co/gooner-dan/jav-act-classifier) uses the [DINOv3 image encoder](https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m). Review the linked model cards and [DINOv3 license](https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m/blob/main/LICENSE.md) before installing. Weights are fetched from pinned revisions during setup and excluded from the ZIP. The small adapter is loaded with weights-only deserialization. The backbone uses safetensors. The implementation uses a center crop, horizontal flip averaging, class and mean patch features and independent sigmoid scores.
+
+The general vision model receives the original four frames and script context independently. For a broad specialist vote, a class needs a frame score of at least 0.70 and a margin of 0.15 over the next class, followed by a strict majority of frames. The group tag is ignored. A strong conflicting prediction sends recognized labels to review. A custom label outside this mapping keeps the standard trainer's checks. The existing chest-contact check additionally requires specialist support in hybrid mode.
+
+| Decision | Required evidence |
+|---|---|
+| blowjob vs deepthroat | The frame classifier only recognizes the broader oral class. The trainer separately samples script lows for **both** initial labels. At least two clear near-base observations, no contrary partial observation, two initial oral scores of at least 0.50, and recurring or sustained low motion are needed for deepthroat. A single isolated low or obscured depth cannot establish it. |
+| cowgirl vs reverse_cowgirl | A second visual request checks whether the upper partner is astride and oriented toward the other person's head or feet. It omits the original label, classifier scores and motion hints. |
+| doggy vs riding or prone | The second request distinguishes a supported rear-entry posture from lying face down and from being astride. A rear camera angle alone is insufficient. |
+| Unclear position | Clear intercourse with obscured posture may use the generic intercourse label. Conflicting specific postures go to review. |
+
+The normalized script convention is 0 at the base and 100 at the tip. Starting thresholds are a low position of 20 or below, a return to at least 35 before counting another low, or at least 650 ms continuously low between sampled points. These are heuristics. They can miss short events, compressed scripts and poorly synced videos. A depth label describes visible evidence, not internal anatomy. Script motion alone cannot promote an oral label. Review or split uncertain windows. Manual decisions take priority.
+
+**Reading your comparison.** The top-level scores are hybrid results. The first_pass section is the same run before specialist and subtype checks. Inspect false positives, recall and coverage together. Include both oral classes and both riding orientations across multiple videos, with easy and difficult negatives. The benchmark samples up to ten windows per label by default and omits personal motion hints. A high precision score with low recall may simply reflect too many abstentions. Model scores and the 0.75 confidence cap on changed labels are heuristics. They are not measured accuracy.
+
+**Advanced use** from the extracted folder after setup
+
+```powershell
+.hybrid\venv\Scripts\python.exe trainer\trainer.py guided --hybrid --recheck
+.hybrid\venv\Scripts\python.exe trainer\trainer.py benchmark --hybrid --per-label 25 --report comparison.json
+```
+
+The same --hybrid and --device cpu or cuda options work with analyze and auto. For a repository checkout, tests/hybrid_local_smoke.py checks the installed classifier on synthetic frames. The ordinary test suite uses fixture scores and requires no model download.
+
 ## Testing label accuracy on Windows
 
 1. Unpack the update into a new folder. Keep your original folder, cache and motion library as a backup. No extension reinstall is needed for these trainer changes.
@@ -22,7 +62,7 @@ For a trial on previous work, copy the old **handy_cache** folder into the new i
 
 Recheck reads the newest labels CSV, preserves manual labels, fills gaps, retries malformed replies and refreshes stale model answers. If the CSV is missing it uses saved manual windows. A CSV copied wholesale from an old review sheet counts as manual input, including any wrong guesses. Correct it before rechecking. Matching cached predictions are reused when the model ID, endpoint, time bounds, frame settings, video size and modification time, definitions, hints and classifier revision agree. If you swap weights under an unchanged model ID, use a fresh cache or a different model ID.
 
-The CLI equivalent is `py trainer/trainer.py auto "D:\\TestPairs" --recheck --window 5 --vlm-url http://localhost:1234/v1 --model YOUR_MODEL_ID --no-build`. Use the guided review page or run `py trainer/trainer.py review`. After review, build and import **motion_library.json** into Handy Adaptive in Marinara.
+The CLI equivalent is `py trainer/trainer.py auto "D:\TestPairs" --recheck --window 5 --vlm-url http://localhost:1234/v1 --model YOUR_MODEL_ID --no-build`. Use the guided review page or run `py trainer/trainer.py review`. After review, build and import **motion_library.json** into Handy Adaptive in Marinara.
 
 ### How evidence affects labels
 

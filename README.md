@@ -1,4 +1,4 @@
-# Handy Adaptive (SillyTavern + Marinara Engine) v0.18.0
+# Handy Adaptive (SillyTavern + Marinara Engine) v0.19.0
 
 The AI describes **what** is happening in the scene, the extension improvises **how** the device moves using motion learned from your hand-scripted videos, and your live feedback tunes it to your taste over time.
 
@@ -6,9 +6,9 @@ The AI describes **what** is happening in the scene, the extension improvises **
 
 🍝 **Using [Marinara Engine](https://github.com/Pasta-Devs/Marinara-Engine)?** Import `dist/handy-adaptive-marinara.zip` as an External Extension. It's the same extension with a small compatibility layer. See **[docs/MARINARA.md](docs/MARINARA.md)**.
 
-[Marinara ZIP](dist/handy-adaptive-marinara.zip) · [SillyTavern ZIP](dist/handy-adaptive-v0.18.0.zip)
+[Marinara ZIP](dist/handy-adaptive-marinara.zip) · [SillyTavern ZIP](dist/handy-adaptive-v0.19.0.zip)
 
-**Trainer v0.18.0** adds per-frame evidence, a second check for a frequent false positive and a local benchmark. [Test accuracy and revisit older predictions](TRAINING.md#testing-label-accuracy-on-windows).
+**Trainer v0.19.0** adds an optional local frame classifier, depth and posture checks, and a paired benchmark. [Start with Hybrid.bat](TRAINING.md#hybrid-trainer-on-windows). The regular launchers remain available.
 
 ## Install (SillyTavern)
 1. Copy the `handy-adaptive` folder into `SillyTavern/data/<your-user>/extensions/` (or `public/scripts/extensions/third-party/`), or push it to a git repo and use **Extensions → Install extension**.

@@ -625,6 +625,9 @@ def report(err):
 
 def norm_label(s, labels):
     token = re.sub(r"[\s\-]+", "_", s.strip().lower()) if isinstance(s, str) else ""
+    if token not in labels:
+        token = {"deep_throat": "deepthroat", "reverse_cow_girl": "reverse_cowgirl",
+                 "cow_girl": "cowgirl", "doggy_style": "doggy", "doggystyle": "doggy"}.get(token, token)
     return token if token in labels else "unknown"
 
 
@@ -746,6 +749,83 @@ def find_script(video):
     return hits[0] if hits else None
 
 
+def load_specialist(args):
+    if not getattr(args, "hybrid", False):
+        return
+    if not args.vlm_url:
+        sys.exit("Hybrid mode requires your vision server as well as the local classifier.")
+    print(f"Loading local frame classifier on {args.device}...", flush=True)
+    try:
+        from specialist import Classifier
+        args.specialist = Classifier(args.device)
+    except Exception as exc:
+        sys.exit(f"Hybrid mode could not start. {exc}\nRun Hybrid.bat setup or use standard mode.")
+
+
+def motion_points(ext, s, e):
+    """Clip strictly to the current slice, preserving interpolated positions across long holds."""
+    if not ext:
+        return []
+    a, b = s * 1000, e * 1000
+    return ([(a, pos_at(ext, a))] + [(t, p) for t, p in ext if a < t < b] + [(b, pos_at(ext, b))])
+
+
+def refine(args, video, s, e, frames, width, vlm, scores):
+    import hybrid
+    primary = vlm["act"]
+    summary = hybrid.summarize(scores)
+    trace = {"version": args.specialist.version, "primary": primary,
+             "primary_confidence": vlm["confidence"], **summary}
+    vlm["hybrid"] = trace
+    act, why = hybrid.decide(primary, summary)
+    if act is None:
+        oral = primary in hybrid.ORAL
+        n = len(frames)
+        depth = None
+        if oral:
+            depth = hybrid.depth_samples(args.motion_points, s, e, n)
+            trace["depth"] = depth
+            times = depth["times"]
+        else:
+            times = [round(s + (e - s) * (i + (.25 if i % 2 == 0 else .75)) / n, 3) for i in range(n)]
+        focused = [grab_frame(video, t, width) for t in times]
+        if len(focused) < 2 or not all(focused):
+            return abstain(vlm, "focused sample unavailable", True)
+        trace["times"] = times
+        prompt = hybrid.prompt(oral, len(focused))
+        d = json_answer(stoppable(visual_request, args, prompt, focused))
+        obs = d.get("observations")
+        valid = ({"near_base", "partial"} if oral else set(hybrid.POSES)) | {"other", "hidden"}
+        if (not isinstance(obs, list) or len(obs) != len(focused) or type(d.get("changed")) is not bool
+                or any(not isinstance(x, str) or x not in valid for x in obs)):
+            return abstain(vlm, "invalid focused observations", True)
+        trace["observations"] = obs
+        if d["changed"]:
+            return abstain(vlm, "focused view shows an action change")
+        act, why = hybrid.decide(primary, summary, obs, depth)
+    if act == "unknown" and why:
+        return abstain(vlm, why)
+    if act != primary:
+        # A corrected label must never export a description of a different action.
+        vlm.update(act=act, notes="", position="", who_moves="", confidence=min(vlm["confidence"], .75))
+    if why:
+        trace["review"] = why
+    return vlm
+
+
+def evidence_text(w):
+    trace = (w.get("vlm") or {}).get("hybrid")
+    if not trace or w.get("source") == "manual":
+        return ""
+    parts = ["First pass " + trace["primary"], "specialist " + (trace["winner"] or "uncertain")]
+    depth = trace.get("depth")
+    if depth:
+        parts.append(f"{depth['excursions']} low excursion(s)" + (" + low hold" if depth["hold"] else ""))
+    if trace.get("observations"):
+        parts.append("focused frames " + ", ".join(trace["observations"]))
+    return " | ".join(parts)
+
+
 def query_window(args, video, s, e, feat, labels):
     """Ask the model about one window. If the server rejects the request as too big,
     step down to fewer/smaller frames and remember what works for later windows."""
@@ -762,6 +842,14 @@ def query_window(args, video, s, e, feat, labels):
         print(f"  {fmt_time(s)}-{fmt_time(e)}  asking VLM ({len(frames)} frame{'s' if len(frames) > 1 else ''})...",
               end="", flush=True)
         try:
+            specialist = getattr(args, "specialist", None)
+            if specialist:
+                # Do not abandon a running native inference thread during shutdown.
+                scores = specialist.score(frames)
+                if STOP.check():
+                    raise StopRequested()
+            else:
+                scores = None
             vlm = stoppable(vlm_query, args, frames, s, e, feat, labels)
             vlm.update(frame_count=len(frames), width=width)
             if vlm["act"] == "titjob":
@@ -776,6 +864,8 @@ def query_window(args, video, s, e, feat, labels):
                     vlm["verification"] = check
                     if not supports(check, "between_breasts"):
                         vlm = abstain(vlm, "second sample did not confirm contact")
+            if scores is not None:
+                vlm = refine(args, video, s, e, frames, width, vlm, scores)
             print(f" {vlm['act']}" + (f" ({vlm['reason']})" if vlm.get("reason") else ""))
             return vlm
         except VLMError as err:
@@ -873,7 +963,11 @@ def relabel(a, rows):
         ow = old_at(s, e) or {}
         row = best_row(rows, s, e)
         if row or ow.get("vlm"):
-            out.append(label_window(w, ow.get("vlm"), row))
+            prev = ow.get("vlm")
+            if prev and (s != ow["start"] or e != ow["end"]):
+                # Keep this provisional prediction for display but recheck new boundaries.
+                prev = {**prev, "vision_key": None}
+            out.append(label_window(w, prev, row))
         else:
             out.append({**w, "act": ow.get("act", "unknown"), "confidence": ow.get("confidence", 0.0),
                         "notes": ow.get("notes", ""), "source": ow.get("source", "none"), "vlm": None})
@@ -902,6 +996,8 @@ def vision_key(args, video):
     stat = os.stat(video)
     data = [VISION_REVISION, stat.st_size, stat.st_mtime_ns, args.model, args.vlm_url,
             args.width, args.frames, args.window, act_menu(args.acts, args.hints)]
+    if getattr(args, "specialist", None):
+        data.extend(["hybrid-v1", args.specialist.version])
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20]
 
 
@@ -955,6 +1051,8 @@ def analyze(args, video, script):
     result = {"video": os.path.abspath(video), "script": os.path.abspath(script), "source_id": source_id,
               "fingerprint": fp, "trained": time.strftime("%Y-%m-%d %H:%M"),
               "window": args.window, "labels": labels, "model": args.model, "complete": False, "windows": []}
+    if getattr(args, "specialist", None):
+        result["specialist"] = args.specialist.version
     windows = result["windows"]
 
     def snapshot():
@@ -1064,6 +1162,8 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
             vlm = None
         need_vlm = args.vlm_url and not vlm and allow
         if need_vlm:
+            if getattr(args, "specialist", None):
+                args.motion_points = motion_points(ext, s, e)
             vlm = query_window(args, video, s, e, feat, labels)
             if vlm:
                 vlm["vision_key"] = args.vision_key
@@ -1400,6 +1500,9 @@ def attention(seg, norms, acts):
     why, f, act = [], seg.get("features") or {}, seg["act"]
     if act in ("idle",):
         return why
+    trace = (seg.get("vlm") or {}).get("hybrid") or {}
+    if seg.get("source") == "vlm" and trace.get("review"):
+        why.append(trace["review"])
     if legacy_risk(seg):
         why.append("old prediction excluded until checked")
     if seg.get("source") == "vlm" and seg.get("confidence", 1) < 0.6:
@@ -1459,7 +1562,8 @@ def review_segments(windows, longest=30.0):
         key = (w["act"], w.get("source"), legacy_risk(w), w.get("source") == "vlm" and w.get("confidence", 1) < 0.6,
                (w.get("vlm") or {}).get("reason"), (w.get("vlm") or {}).get("candidate"))
         g = groups[-1] if groups else None
-        if g and g[0] == key and abs(g[1][-1]["end"] - w["start"]) < 0.05 and w["end"] - g[1][0]["start"] <= longest:
+        if (g and not evidence_text(w) and not evidence_text(g[1][-1]) and g[0] == key
+                and abs(g[1][-1]["end"] - w["start"]) < 0.05 and w["end"] - g[1][0]["start"] <= longest):
             g[1].append(w)
         else:
             groups.append((key, [w]))
@@ -1476,7 +1580,7 @@ def review_data(cache, training_dir, root, sid):
     for g in review_segments(a["windows"]):
         segs.append({"start": g["start"], "end": g["end"], "act": g["act"], "confidence": round(g.get("confidence", 0), 2),
                      "source": g.get("source"), "notes": g.get("notes", ""), "position": g.get("position", ""),
-                     "motion": describe(g.get("features")), "attention": attention(g, norms, acts)})
+                     "motion": describe(g.get("features")), "evidence": evidence_text(g), "attention": attention(g, norms, acts)})
     video = find_video(a, training_dir)
     return {"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(video),
             "playable_guess": bool(video) and video.lower().endswith((".mp4", ".m4v", ".webm", ".mov", ".mkv")),
@@ -1836,10 +1940,12 @@ def unlock_server(url, api_key=""):
     return None, [], api_key
 
 
-def wizard(recheck=False):
+def wizard(recheck=False, hybrid=False, device="cpu"):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     print("=" * 64)
     print(" Handy Adaptive trainer: guided mode")
+    if hybrid:
+        print("  Hybrid mode: local frame classifier + vision model + script analysis")
     if recheck:
         print("  Recheck mode: revisit finished pairs, including gaps in partial labels. Manual labels win.")
         print("  Choose a small test folder first. You can stop with S and resume with Recheck.")
@@ -1985,16 +2091,19 @@ def wizard(recheck=False):
                 model = models[int(c) - 1]
         print(f"  Using {model}")
 
-    if recheck and not url:
-        print("Recheck needs a vision server. No training changed.")
+    if (recheck or hybrid) and not url:
+        print("Recheck and hybrid modes need a vision server. No training changed.")
         return
     # 3. acts and detail
+    if hybrid:
+        print("  Hybrid mode: choose 3 (3 seconds) for short depth changes or position switches.")
     window = acts_step(cache)
 
     # 4. analyze
     args = argparse.Namespace(
         script=None, labels_csv=None, labels=None, window=window, frames=4, width=640, vlm_notes=False, recheck=recheck,
-        cache=cache, vlm_url=url or "", model=model, api_key=api_key if url else "", timeout=300)
+        cache=cache, vlm_url=url or "", model=model, api_key=api_key if url else "", timeout=300,
+        hybrid=hybrid, device=device)
     if url:
         print("  Testing that the model accepts images...", end="", flush=True)
         err = self_test(args)
@@ -2007,6 +2116,7 @@ def wizard(recheck=False):
     print("\nStep 4/5  Analyzing")
     print(f"  This asks the model about every {window:g} s of video, so it can take a while.")
     if todo:
+        load_specialist(args)
         result = run_analyze(args, [folder], pairs=todo, base=folder)
     else:
         print("  Everything in this folder is already trained.")
@@ -2657,6 +2767,25 @@ def score_predictions(pairs):
     return result
 
 
+def show_comparison(result):
+    def pct(value):
+        return "n/a" if value is None else f"{value:.0%}"
+    prior = result["first_pass"]
+    print("\nChecked windows           First pass       Hybrid")
+    print(f"Accuracy                 {pct(prior['accuracy']):>10}   {pct(result['accuracy']):>10}")
+    print(f"Coverage                 {pct(prior['coverage']):>10}   {pct(result['coverage']):>10}")
+    print("\nLabel              Actual    Precision before / after     Recall before / after")
+    for name in ("deepthroat", "blowjob", "cowgirl", "reverse_cowgirl", "doggy", "titjob"):
+        a = prior["by_label"].get(name, {})
+        b = result["by_label"].get(name, {})
+        print(f"{name:18} {b.get('actual', 0):>6}       {pct(a.get('precision')):>6} / {pct(b.get('precision')):<6}"
+              f"          {pct(a.get('recall')):>6} / {pct(b.get('recall')):<6}")
+    print("n/a means there were no predictions or no checked examples for that measure.")
+    for pair in ("blowjob -> deepthroat", "deepthroat -> blowjob", "cowgirl -> reverse_cowgirl",
+                 "reverse_cowgirl -> cowgirl"):
+        print(f"{pair} errors: {prior['confusions'].get(pair, 0)} before, {result['confusions'].get(pair, 0)} after")
+
+
 def benchmark(args):
     """Fresh inference only. Never save predictions to the training cache or send the checked label."""
     args.acts, _ = load_acts(args.cache)
@@ -2666,12 +2795,13 @@ def benchmark(args):
         video = find_video(a, args.training)
         if not video:
             continue
+        ext = stored_ext(a) if getattr(args, "hybrid", False) else []
         for w in a.get("windows", []):
             if w.get("source") != "manual" or w.get("act") not in args.acts or not w.get("features"):
                 continue
             if w["end"] - w["start"] < 0.6:
                 continue
-            pool.setdefault(w["act"], []).append((video, w))
+            pool.setdefault(w["act"], []).append((video, w, ext))
     if not pool:
         sys.exit("No checked windows with available video. Save reviewed labels first and keep the videos in place.")
     if not args.model:
@@ -2695,30 +2825,39 @@ def benchmark(args):
     if err:
         report(err)
         sys.exit(1)
+    load_specialist(args)
     sample = []
     for label, rows in sorted(pool.items()):
         random.Random(17).shuffle(rows)
         sample.extend(rows[:args.per_label])
     random.Random(42).shuffle(sample)
-    identity = [(os.path.abspath(v), w["start"], w["end"], w["act"]) for v, w in sample]
+    identity = [(os.path.abspath(v), w["start"], w["end"], w["act"]) for v, w, _ in sample]
     sample_id = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:12]
     print(f"Testing {len(sample)} checked windows on {args.model} (sample {sample_id})")
-    pairs, errors = [], 0
+    pairs, baseline, errors = [], [], 0
     with STOP:
         try:
-            for video, w in sample:
+            for video, w, ext in sample:
                 if STOP.check():
                     raise StopRequested()
+                args.motion_points = motion_points(ext, w["start"], w["end"])
                 result = query_window(args, video, w["start"], w["end"], w["features"], list(args.acts))
                 if not result or result.get("invalid"):
                     errors += 1
                 pred = result["act"] if result and result.get("confidence", 0) >= 0.5 else "unknown"
                 pairs.append((w["act"], pred))
+                trace = (result or {}).get("hybrid", {})
+                base = trace.get("primary", pred) if trace.get("primary_confidence", 1) >= .5 else "unknown"
+                baseline.append((w["act"], base))
         except (KeyboardInterrupt, StopRequested):
             sys.exit("Benchmark stopped. No training data changed.")
     report_data = dict(model=args.model, sample=sample_id, failed_reads_or_replies=errors,
                        frames=args.frames, width=args.width, **score_predictions(pairs))
+    if getattr(args, "specialist", None):
+        report_data.update(specialist=args.specialist.version, first_pass=score_predictions(baseline))
     print(json.dumps(report_data, indent=2))
+    if "first_pass" in report_data:
+        show_comparison(report_data)
     if args.report:
         with open(args.report, "x", encoding="utf-8") as f:
             json.dump(report_data, f, indent=2)
@@ -2727,9 +2866,14 @@ def benchmark(args):
 def main():
     if sys.argv[1:2] != ["benchmark"]:
         adopt_old_cache()
-    if len(sys.argv) == 1 or sys.argv[1:] == ["--recheck"]:
+    if len(sys.argv) == 1 or sys.argv[1:] == ["--recheck"] or sys.argv[1] == "guided":
+        guided = argparse.ArgumentParser(description="Interactive trainer")
+        guided.add_argument("--recheck", action="store_true")
+        guided.add_argument("--hybrid", action="store_true")
+        guided.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+        options = guided.parse_args(sys.argv[2:] if sys.argv[1:2] == ["guided"] else sys.argv[1:])
         try:
-            wizard(recheck=len(sys.argv) > 1)
+            wizard(**vars(options))
         except KeyboardInterrupt:
             print("\nStopped. Run again to continue where you left off.")
         return
@@ -2802,6 +2946,9 @@ def main():
     vlm_opts(bench)
     bench.set_defaults(model="", vlm_url="http://localhost:1234/v1")
 
+    for action in (a, u, bench):
+        action.add_argument("--hybrid", action="store_true", help="combine the local frame classifier, VLM and script")
+        action.add_argument("--device", choices=("cpu", "cuda"), default="cpu", help="hybrid classifier device")
     args = ap.parse_args()
     if args.cmd == "benchmark":
         if args.per_label < 1 or args.frames < 2 or args.width < 2:
@@ -2817,6 +2964,8 @@ def main():
             ap.error("--recheck requires a vision model.")
         if args.cmd == "auto" and args.recheck and (args.watch or args.limit):
             ap.error("Use --recheck for a single pass without --watch or --limit.")
+    if args.cmd in ("analyze", "auto"):
+        load_specialist(args)
     if args.cmd == "auto":
         sys.exit(auto_main(args))
     if args.cmd == "review":

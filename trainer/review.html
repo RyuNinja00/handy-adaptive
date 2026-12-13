@@ -277,15 +277,16 @@ $('#rows').addEventListener('click', (e) => {
 $('#rows').addEventListener('change', async (e) => {
   const a = e.target.closest('[data-act]');
   if (a) {
-    const i = +a.dataset.act;
+    const i = +a.dataset.act, prior = rows[i].act;
     if (a.value === '__new') { const name = await newAct(); if (!name) { a.value = rows[i].act; return; } rows[i].act = name; }
     else rows[i].act = a.value;
-    rows[i].checked = true; rows[i].attention = rows[i].attention.filter((x) => !/unsure|not labelled/.test(x));
+    if (rows[i].act !== prior && rows[i].source === 'vlm' && !rows[i].notesEdited) rows[i].notes = '';
+    rows[i].checked = true; rows[i].attention = [];
     markDirty(); renderRows(); renderLegend(); drawTimeline(); showActInfo(rows[i].act);
     document.activeElement?.blur();   // a later key press mustn't re-pick an act in that menu
   }
 });
-$('#rows').addEventListener('input', (e) => { const n = e.target.closest('[data-notes]'); if (n) { const r = rows[+n.dataset.notes]; r.notes = n.value; r.checked = true; markDirty(); } });
+$('#rows').addEventListener('input', (e) => { const n = e.target.closest('[data-notes]'); if (n) { const r = rows[+n.dataset.notes]; r.notes = n.value; r.notesEdited = true; r.checked = true; markDirty(); } });
 
 function split() {
   const t = now(), i = rows.findIndex((r) => t > r.start + 0.3 && t < r.end - 0.3);

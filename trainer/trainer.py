@@ -57,6 +57,11 @@ BUILTIN_ACTS = {
     "handjob": "Stroking the shaft with one or both hands.",
     "titjob": "The shaft between the breasts, stroked by moving them or the body.",
     "footjob": "Stroking with the feet.",
+    "oral_manual": "Mouth and hand both actively contribute simultaneously. A resting hand does not count.",
+    "spooning": "Intercourse with both lying on their sides facing the same direction.",
+    "prone": "Rear-entry intercourse with the receiving partner lying face down, torso supported on the surface.",
+    "seated": "Intercourse with both partners upright, one seated in the other's lap.",
+    "intercourse": "Intercourse is visible but the specific position cannot be established.",
     "cowgirl": "Intercourse with the partner on top, facing him, moving her hips.",
     "reverse_cowgirl": "Intercourse with the partner on top, facing away from him.",
     "missionary": "Intercourse facing each other, him on top or between her legs.",
@@ -72,7 +77,7 @@ VIDEO_EXT = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv")
 
 # ----------------------------------------------------------------- funscript
 def load_funscript(path):
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         data = json.load(f)
     acts = sorted(
         ({"at": int(a["at"]), "pos": float(a["pos"])} for a in data.get("actions", [])),
@@ -337,10 +342,9 @@ def learned_hints(cache):
     hints = {}
     for act, p in act_profile(cache).items():
         if len(p["manual"]) >= 2:
-            segs = sorted(p["segments"])
-            typical = segs[len(segs) // 2] if segs else 0
-            hints[act] = (f"{describe(mean_features(p['manual']))}"
-                          + (f"; usually lasts about {typical:.0f} s" if typical and typical < 30 else ""))
+            # Never learn duration priors from unchecked model predictions. Besides biasing
+            # the next answer, that would change the cache key each time a run resumes.
+            hints[act] = describe(mean_features(p["manual"]))
     return hints
 
 
@@ -474,32 +478,61 @@ def act_menu(acts, hints):
     return "\n".join(lines)
 
 
-def vlm_query(args, frames, start, end, feat, labels):
-    acts = getattr(args, "acts", None) or {n: {"description": BUILTIN_ACTS.get(n, "")} for n in labels}
-    prompt = (
-        f"These {len(frames)} frames are in time order from {start:.0f}s to {end:.0f}s of an adult video "
-        f"between consenting adult performers. A hand-made script drives a male stroker toy in sync with it. "
-        f"During this exact span the toy moves like this: {describe(feat)}.\n\n"
-        "Act labels and what each one means (these are the user's own definitions: follow them):\n"
-        f"{act_menu(acts, getattr(args, 'hints', None) or {})}\n"
-        "When labels overlap, pick the most specific one whose meaning matches what you see. "
-        "Look at how the performers' bodies move and relate it to that stroke pattern. "
-        "Reply with ONLY a JSON object, no prose:\n"
-        '{"act": "<exactly one label from the list>", "position": "<short body position>", '
-        '"who_moves": "<who is doing the moving>", '
-        '"movement": "<1-2 sentences: how the bodies/head/hands/hips move>", '
-        '"correspondence": "<1-2 sentences: how that motion maps onto the stroke pattern, e.g. what a deep stroke, '
-        'a short flick, a pause or a speed change corresponds to>", '
-        '"confidence": <0.0-1.0>}\n'
-        'Use "other" if nothing in the list fits or nothing sexual is happening.'
+# A contact describes the mechanism driving the script. Visible anatomy alone is insufficient.
+CONTACTS = {
+    "blowjob": "mouth", "deepthroat": "mouth", "handjob": "hand", "oral_manual": "both",
+    "titjob": "between_breasts", "footjob": "feet", "teasing": "light",
+    **dict.fromkeys(("cowgirl", "reverse_cowgirl", "missionary", "doggy", "standing",
+                     "spooning", "prone", "seated", "intercourse"), "pelvic"),
+}
+CONTACT_SET = set(CONTACTS.values()) | {"other", "unclear"}
+VISION_REVISION = 2
+
+
+def frame_prompt(n):
+    return (
+        f"Inspect the {n} images in order. Classify the primary active contact in EACH image. "
+        "Ignore exposed body parts in the background, camera framing and text overlays. "
+        "Tokens: hand, mouth, both (simultaneous active hand and mouth), feet, pelvic (intercourse), "
+        "between_breasts (shaft visibly held between BOTH breasts and moved by them, never just breasts "
+        "in view or a hand in front of the chest), light (non-rhythmic teasing), other (clearly different "
+        "or inactive), unclear (hidden, cutaway or uncertain). "
+        f"Return contacts as exactly {n} strings, one per image. "
     )
+
+
+def visual_request(args, prompt, frames):
     content = [{"type": "text", "text": prompt}] + [
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(fr).decode()}}
         for fr in frames
     ]
-    system = ("You label adult video segments to train motion software for an adult toy. "
-              "Be factual and concise. Output valid JSON only.")
-    return parse_vlm(chat(args, system, content), labels)
+    system = "Classify adult video frames for motion analysis. Use only visible evidence. Output one JSON object."
+    return chat(args, system, content)
+
+
+def vlm_query(args, frames, start, end, feat, labels):
+    acts = getattr(args, "acts", None) or {n: {"description": BUILTIN_ACTS.get(n, "")} for n in labels}
+    prompt = (
+        f"Ordered frames from {start:g}s to {end:g}s. " + frame_prompt(len(frames)) +
+        "Then choose the act driving the motion. If the action changes, set changed=true. "
+        "Use unknown for insufficient evidence, other for a clear non-match. "
+        "Prefer a specific position only if relative posture and facing direction are visible. "
+        "Side-lying, prone, seated and standing take precedence over general front/rear positions. "
+        "If only intercourse is clear, use intercourse. Follow the definitions of custom labels.\n"
+        f"{act_menu(acts, getattr(args, 'hints', None) or {})}\n"
+        f"Script context for correspondence only: {describe(feat)}. Speed and depth cannot establish contact. "
+        'JSON keys in order: {"contacts": [...], "changed": false, "position": "short posture", '
+        '"act": "one exact label", "confidence": 0.0, "who_moves": "short", '
+        '"movement": "brief visual evidence", "correspondence": "brief timing match"}. '
+        "Give confidence between 0 and 1."
+    )
+    return parse_vlm(visual_request(args, prompt, frames), labels, len(frames))
+
+
+def verify_contact(args, frames):
+    # No label list, first answer, personal hints or script features in this request.
+    prompt = frame_prompt(len(frames)) + 'Reply with only {"contacts": [...]}.'
+    return read_contacts(json_answer(visual_request(args, prompt, frames)), len(frames))
 
 
 class VLMError(Exception):
@@ -514,7 +547,7 @@ def chat(args, system, content, max_tokens=500):
         messages = [{"role": "user", "content": [{"type": "text", "text": system}] + content}]
     else:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
-    body = {"model": args.model, "messages": messages, "temperature": 0.2, "max_tokens": max_tokens}
+    body = {"model": args.model, "messages": messages, "temperature": 0.0, "max_tokens": max_tokens}
     req = urllib.request.Request(
         args.vlm_url.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json",
@@ -591,41 +624,74 @@ def report(err):
 
 
 def norm_label(s, labels):
-    s = re.sub(r"[\s\-]+", "_", str(s or "").strip().lower())
-    if s in labels:
-        return s
-    for l in labels:
-        if l in s or s in l:
-            return l
-    return "other"
+    token = re.sub(r"[\s\-]+", "_", s.strip().lower()) if isinstance(s, str) else ""
+    return token if token in labels else "unknown"
 
 
-def parse_vlm(text, labels):
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return {"act": "other", "confidence": 0.0, "notes": (text or "")[:300], "position": "", "who_moves": ""}
+def json_answer(text):
+    # Reject partial JSON, ambiguous alternatives and repeated keys, even in code fences.
+    def unique(items):
+        d = dict(items)
+        if len(d) != len(items):
+            raise ValueError("duplicate keys")
+        return d
+    if not isinstance(text, str):
+        return {}
+    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text, flags=re.I)
     try:
-        d = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        d = {}
-        for k in ("act", "position", "who_moves", "movement", "correspondence"):
-            mm = re.search(rf'"{k}"\s*:\s*"([^"]*)"', m.group(0))
-            if mm:
-                d[k] = mm.group(1)
-        mm = re.search(r'"confidence"\s*:\s*([0-9.]+)', m.group(0))
-        d["confidence"] = float(mm.group(1)) if mm else 0.3
-    notes = " ".join(x for x in (d.get("movement", ""), d.get("correspondence", "")) if x).strip()
-    try:
-        conf = float(d.get("confidence", 0.5))
-    except (TypeError, ValueError):
-        conf = 0.5
-    return {
-        "act": norm_label(d.get("act"), labels),
-        "confidence": max(0.0, min(1.0, conf)),
-        "position": str(d.get("position", ""))[:80],
-        "who_moves": str(d.get("who_moves", ""))[:80],
-        "notes": notes[:600],
-    }
+        d = json.loads(text, object_pairs_hook=unique)
+        return d if isinstance(d, dict) else {}
+    except (ValueError, RecursionError):
+        return {}
+
+
+def read_contacts(d, n):
+    seq = d.get("contacts")
+    if not isinstance(seq, list) or len(seq) != n or not all(isinstance(c, str) and c in CONTACT_SET for c in seq):
+        return []
+    return seq
+
+
+def abstain(vlm, reason, invalid=False):
+    # Keep the candidate for review, never feed disputed notes into the library.
+    return {**vlm, "candidate": vlm.get("act", "unknown"), "act": "unknown", "confidence": 0.0,
+            "reason": reason, "invalid": invalid, "notes": "", "position": ""}
+
+
+def supports(seq, contact):
+    return (seq.count(contact) >= max(2, len(seq) // 2 + 1)
+            and all(c in (contact, "unclear") for c in seq))
+
+
+def parse_vlm(text, labels, n_frames=None):
+    d = json_answer(text)
+    act = norm_label(d.get("act"), labels)
+    conf = d.get("confidence")
+    vlm = {"act": act, "position": "", "notes": "", "who_moves": ""}
+    if act == "unknown" and str(d.get("act")).strip().lower() != "unknown":
+        return abstain(vlm, "invalid JSON or label", True)
+    if type(conf) not in (int, float) or not 0 <= conf <= 1:
+        return abstain(vlm, "invalid confidence", True)
+    vlm["confidence"] = conf
+    seq = read_contacts(d, n_frames)
+    vlm["contacts"] = seq
+    if not seq or type(d.get("changed")) is not bool:
+        return abstain(vlm, "missing or invalid frame evidence", True)
+    if d["changed"]:
+        return abstain(vlm, "action changes within window")
+    if act == "unknown" or all(c == "unclear" for c in seq):
+        return abstain(vlm, "contact obscured")
+    if act != "other":
+        expected = CONTACTS.get(act)
+        if not expected:  # user-defined acts may use 'other' for a contact outside the menu
+            expected = next((c for c in seq if c != "unclear"), None)
+        if not supports(seq, expected):
+            return abstain(vlm, "insufficient or conflicting frame evidence")
+    for k in ("position", "who_moves"):
+        if isinstance(d.get(k), str):
+            vlm[k] = d[k][:80]
+    vlm["notes"] = " ".join(d[k] for k in ("movement", "correspondence") if isinstance(d.get(k), str))[:600]
+    return vlm
 
 
 # ----------------------------------------------------------------- labels csv
@@ -646,7 +712,7 @@ def fmt_time(sec):
 
 def load_labels_csv(path, labels):
     rows = []
-    with open(path, newline="", encoding="utf-8") as f:
+    with open(path, newline="", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             try:
                 rows.append({
@@ -683,21 +749,34 @@ def find_script(video):
 def query_window(args, video, s, e, feat, labels):
     """Ask the model about one window. If the server rejects the request as too big,
     step down to fewer/smaller frames and remember what works for later windows."""
-    ladder = [(args.frames, args.width), (min(args.frames, 3), 512), (2, 448), (1, 384)]
+    ladder = [(args.frames, args.width), (min(args.frames, 3), min(args.width, 512)), (2, min(args.width, 448))]
     ladder = [x for i, x in enumerate(ladder) if x not in ladder[:i]]
     level = getattr(args, "vlm_level", 0)
     while level < len(ladder):
         n, width = ladder[level]
         times = [s + (e - s) * (i + 0.5) / n for i in range(n)]
         frames = [fr for fr in (grab_frame(video, x, width) for x in times) if fr]
-        if not frames:
+        if len(frames) < 2:
             print(f"  ! could not read frames at {fmt_time(s)} (is ffmpeg installed? is the video readable?)")
             return None
         print(f"  {fmt_time(s)}-{fmt_time(e)}  asking VLM ({len(frames)} frame{'s' if len(frames) > 1 else ''})...",
               end="", flush=True)
         try:
             vlm = stoppable(vlm_query, args, frames, s, e, feat, labels)
-            print(f" {vlm['act']}")
+            vlm.update(frame_count=len(frames), width=width)
+            if vlm["act"] == "titjob":
+                if vlm["confidence"] < 0.80:
+                    vlm = abstain(vlm, "below confirmation threshold")
+                else:
+                    # Sample different instants, avoiding the exact midpoints of pass one.
+                    extra = [grab_frame(video, s + (e - s) * (i + (0.25 if i % 2 == 0 else 0.75)) / n, width)
+                             for i in range(n)]
+                    extra = [fr for fr in extra if fr]
+                    check = stoppable(verify_contact, args, extra) if len(extra) >= 2 else []
+                    vlm["verification"] = check
+                    if not supports(check, "between_breasts"):
+                        vlm = abstain(vlm, "second sample did not confirm contact")
+            print(f" {vlm['act']}" + (f" ({vlm['reason']})" if vlm.get("reason") else ""))
             return vlm
         except VLMError as err:
             print(" failed")
@@ -789,7 +868,7 @@ def relabel(a, rows):
         feat = window_features(ext, s * 1000, e * 1000)
         w = {"start": round(s, 2), "end": round(e, 2), "features": feat,
              "strokes": [[int(t), round(p, 1)] for t, p in span]}
-        if feat is None:
+        if feat is None and not best_row(rows, s, e):
             out.append({**w, "act": "idle", "confidence": 1.0, "notes": "", "source": "auto"}); continue
         ow = old_at(s, e) or {}
         row = best_row(rows, s, e)
@@ -818,6 +897,14 @@ def write_json(path, data, **kw):
     os.replace(tmp, path)          # never leaves a half-written file, even if stopped mid-save
 
 
+def vision_key(args, video):
+    # Include the actual media and requested settings, but never save keys or URLs.
+    stat = os.stat(video)
+    data = [VISION_REVISION, stat.st_size, stat.st_mtime_ns, args.model, args.vlm_url,
+            args.width, args.frames, args.window, act_menu(args.acts, args.hints)]
+    return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20]
+
+
 def analyze(args, video, script):
     os.makedirs(args.cache, exist_ok=True)
     if getattr(args, "labels", None):           # --labels: extra acts for this and later runs
@@ -834,6 +921,10 @@ def analyze(args, video, script):
     ext = extrema(pts)
     fp = fingerprint(ext)
     cache_path, name_clash = find_cache(args, stem, fp)
+    if getattr(args, "recheck", False) and not os.path.exists(cache_path):
+        prior = trained_index(args.cache).get(fp)
+        if prior:
+            cache_path, name_clash = prior[0], False
     if name_clash and not os.path.exists(cache_path):
         print(f"  note: a different video named '{stem}' was trained before; keeping both")
     cached, old = {}, {}
@@ -842,13 +933,15 @@ def analyze(args, video, script):
             old = json.load(f)
         for w in old.get("windows", []):
             if w.get("vlm"):
-                cached[round(w["start"], 2)] = w["vlm"]
+                cached[(round(w["start"], 2), round(w["end"], 2))] = w["vlm"]
     labels_path = args.labels_csv or newest([os.path.splitext(video)[0] + ".labels.csv",
                                              os.path.join(args.cache, os.path.basename(cache_path)[: -len(".analysis.json")] + ".labels.csv")])
     manual = load_labels_csv(labels_path, labels) if labels_path and os.path.exists(labels_path) else None
+    if not manual and not labels_path:
+        manual = [w for w in old.get("windows", []) if w.get("source") == "manual"] or None
     if manual:
-        print(f"  using your labels from {labels_path}")
-        new = add_acts(args.cache, [r["act"] for r in manual], os.path.basename(labels_path))
+        print(f"  using your labels from {labels_path or cache_path}")
+        new = add_acts(args.cache, [r["act"] for r in manual], os.path.basename(labels_path or cache_path))
         if new:
             print(f"  new act(s) from your labels: {', '.join(new)} (the trainer will ask you to describe them)")
             args.acts, _ = load_acts(args.cache)
@@ -857,10 +950,11 @@ def analyze(args, video, script):
         print("  ! no --vlm-url and no labels csv; nothing to label with")
         return None
 
+    args.vision_key = vision_key(args, video) if args.vlm_url else None
     source_id = os.path.basename(cache_path)[: -len(".analysis.json")]
     result = {"video": os.path.abspath(video), "script": os.path.abspath(script), "source_id": source_id,
               "fingerprint": fp, "trained": time.strftime("%Y-%m-%d %H:%M"),
-              "window": args.window, "labels": labels, "complete": False, "windows": []}
+              "window": args.window, "labels": labels, "model": args.model, "complete": False, "windows": []}
     windows = result["windows"]
 
     def snapshot():
@@ -868,7 +962,11 @@ def analyze(args, video, script):
         earlier run (its slices and vision-model answers) instead of throwing it away."""
         end = windows[-1]["end"] if windows else -1
         tail = [w for w in old.get("windows", []) if w["start"] >= end - 0.01]
-        return {**result, "windows": windows + tail, "complete": bool(tail) and old.get("complete", True)}
+        contiguous = not windows or (tail and abs(tail[0]["start"] - end) < 0.01)
+        complete = bool(tail and contiguous and old.get("complete", True)
+                        and all((w.get("vlm") or {}).get("vision_key") == args.vision_key
+                                for w in tail if w.get("source") == "vlm"))
+        return {**result, "windows": windows + tail, "complete": complete}
 
     try:
         analyze_windows(args, video, ext, cached, manual, labels, windows, lambda: write_json(cache_path, snapshot(), indent=1))
@@ -882,6 +980,9 @@ def analyze(args, video, script):
             raise
         raise StopRequested() from None
     result["complete"] = True
+    broken = sum(1 for w in windows if w.get("source") in ("none", "vlm") and unusable_window(w))
+    if broken:
+        print(f"  ! {broken} failed frame reads or malformed replies. Check the review page, then use Recheck to retry.")
     write_json(cache_path, result, indent=1)
     review = write_review(args, source_id, windows)
     counts = {}
@@ -927,6 +1028,8 @@ def label_window(w, vlm, row):
     """Give a slice its act: your label first, then the vision model's."""
     w["vlm"] = vlm
     if row:
+        if vlm and row["act"] != vlm.get("act"):
+            vlm = None  # retain prediction on w for scoring, omit its conflicting notes and position
         w.update(act=row["act"], confidence=1.0, source="manual",
                  notes=row.get("notes") or (vlm or {}).get("notes", ""),
                  position=row.get("position") or (vlm or {}).get("position", ""))
@@ -948,17 +1051,23 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
         feat = window_features(ext, s * 1000, e * 1000)
         w = {"start": round(s, 2), "end": round(e, 2), "features": feat,
              "strokes": [[int(a), round(p, 1)] for a, p in span]}
-        if feat is None:
+        row = best_row(manual, s, e) if manual else None
+        if feat is None and not row:
             w.update(act="idle", confidence=1.0, notes="", source="auto")
             windows.append(w)
             continue
-        vlm = cached.get(round(s, 2))
-        if vlm and vlm.get("act") not in labels:
-            vlm = {**vlm, "act": norm_label(vlm.get("act"), labels)}
-        need_vlm = args.vlm_url and not vlm and (not manual or args.vlm_notes)
+        vlm = cached.get((w["start"], w["end"]))
+        # Explicit rechecks fill gaps without sending checked windows for classification.
+        allow = not manual or args.vlm_notes or (not row and getattr(args, "recheck", False))
+        if allow and args.vlm_url and vlm and (vlm.get("vision_key") != args.vision_key or
+                                                (getattr(args, "recheck", False) and vlm.get("invalid"))):
+            vlm = None
+        need_vlm = args.vlm_url and not vlm and allow
         if need_vlm:
             vlm = query_window(args, video, s, e, feat, labels)
-        windows.append(label_window(w, vlm, best_row(manual, s, e) if manual else None))
+            if vlm:
+                vlm["vision_key"] = args.vision_key
+        windows.append(label_window(w, vlm, row))
 
         if need_vlm:
             save()
@@ -1141,15 +1250,22 @@ def build(args):
                     all_pts.append(p); last = p[0]
         # leave out only the slices the model was unsure about (not your labels), then join the rest:
         # one unsure slice must not throw away the whole stretch around it
-        sure = [w if w.get("source") == "manual" or w.get("confidence", 0) >= args.min_confidence else {**w, "act": "unknown"}
+        sure = [w if w.get("source") == "manual" or (
+                    w.get("confidence", 0) >= args.min_confidence and not legacy_risk(w)) else {**w, "act": "unknown"}
                 for w in a["windows"]]
+        excluded = [(w["start"] * 1000, w["end"] * 1000) for w in sure if w["act"] in ignore]
         for seg in merge_windows(sure, ignore):
             secs = seg["end"] - seg["start"]
             if secs < 2:
                 continue
-            if not seg["features"] or seg["features"].get("hold") or secs < 6:
+            if not seg["features"] or seg["features"].get("hold"):
                 # a short moment (a gag at the base, a lick): include the moves into and out of it
                 s0, e0 = seg["start"] * 1000 - 1500, seg["end"] * 1000 + 1500
+                for lo, hi in excluded:
+                    if hi <= seg["start"] * 1000:
+                        s0 = max(s0, hi)
+                    elif lo >= seg["end"] * 1000:
+                        e0 = min(e0, lo)
                 padded = [p for p in all_pts if s0 <= p[0] <= e0]
                 f = features([tuple(p) for p in padded], padded[0][0], padded[-1][0]) if len(padded) >= 3 else None
                 if f:
@@ -1218,6 +1334,8 @@ def build(args):
         lib["acts"][act] = entry
 
     stats = {a: e.pop("_stats") for a, e in lib["acts"].items()}
+    if not lib["acts"]:
+        sys.exit("No usable acts. Review uncertain labels or check the model output. Existing library left untouched.")
     # Publish only complete files, including the one-step backup.
     dest = os.path.abspath(args.out)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest)) as tmpdir:
@@ -1272,13 +1390,23 @@ def act_norms(cache):
     return norms
 
 
+def legacy_risk(w):
+    return (w.get("act") == "titjob" and w.get("source") != "manual"
+            and not supports((w.get("vlm") or {}).get("verification") or [], "between_breasts"))
+
+
 def attention(seg, norms, acts):
     """Why a stretch is worth a look: the model was unsure, the motion is unusual for that act, or the act is new."""
     why, f, act = [], seg.get("features") or {}, seg["act"]
     if act in ("idle",):
         return why
+    if legacy_risk(seg):
+        why.append("old prediction excluded until checked")
     if seg.get("source") == "vlm" and seg.get("confidence", 1) < 0.6:
         why.append("model unsure")
+        answer = seg.get("vlm") or {}
+        if answer.get("reason"):
+            why.append(f"{answer.get('candidate', 'unknown')}: {answer['reason']}")
     if seg.get("source") in (None, "none") or act == "unknown":
         why.append("not labelled")
     n = norms.get(act)
@@ -1328,7 +1456,8 @@ def review_segments(windows, longest=30.0):
     model's certainty changes, and no row is longer than `longest` seconds, so nothing gets buried."""
     groups = []
     for w in windows:
-        key = (w["act"], w.get("source"), w.get("source") == "vlm" and w.get("confidence", 1) < 0.6)
+        key = (w["act"], w.get("source"), legacy_risk(w), w.get("source") == "vlm" and w.get("confidence", 1) < 0.6,
+               (w.get("vlm") or {}).get("reason"), (w.get("vlm") or {}).get("candidate"))
         g = groups[-1] if groups else None
         if g and g[0] == key and abs(g[1][-1]["end"] - w["start"]) < 0.05 and w["end"] - g[1][0]["start"] <= longest:
             g[1].append(w)
@@ -1661,7 +1790,7 @@ def acts_step(cache):
                     print("  Saved.")
         print(f"  (To rewrite a description completely, edit {acts_path(cache)})")
 
-    last = float(settings.get("window", 10.0))
+    last = float(settings.get("window", 5.0))
     print("\n  How fine should the analysis be?")
     for i, (w, name, text) in enumerate(DETAIL, 1):
         print(f"    {i}. {name}: {text}" + ("   <- last time" if w == last else ""))
@@ -1707,10 +1836,13 @@ def unlock_server(url, api_key=""):
     return None, [], api_key
 
 
-def wizard():
+def wizard(recheck=False):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     print("=" * 64)
     print(" Handy Adaptive trainer: guided mode")
+    if recheck:
+        print("  Recheck mode: revisit finished pairs, including gaps in partial labels. Manual labels win.")
+        print("  Choose a small test folder first. You can stop with S and resume with Recheck.")
     print(" (advanced users: run  python trainer.py --help  for options)")
     print("=" * 64)
 
@@ -1754,7 +1886,7 @@ def wizard():
                 continue
             else:
                 seen.add(fp)
-                if state_ == "done":
+                if state_ == "done" and not recheck:
                     trained_already += 1
                 else:
                     todo.append((v, sc))
@@ -1853,12 +1985,15 @@ def wizard():
                 model = models[int(c) - 1]
         print(f"  Using {model}")
 
+    if recheck and not url:
+        print("Recheck needs a vision server. No training changed.")
+        return
     # 3. acts and detail
     window = acts_step(cache)
 
     # 4. analyze
     args = argparse.Namespace(
-        script=None, labels_csv=None, labels=None, window=window, frames=4, width=640, vlm_notes=False,
+        script=None, labels_csv=None, labels=None, window=window, frames=4, width=640, vlm_notes=False, recheck=recheck,
         cache=cache, vlm_url=url or "", model=model, api_key=api_key if url else "", timeout=300)
     if url:
         print("  Testing that the model accepts images...", end="", flush=True)
@@ -2038,9 +2173,14 @@ class ModelRefusing(Exception):
     """Several videos in a row got no usable answers from the vision model."""
 
 
+def unusable_window(w):
+    # A valid abstention is reviewable. Only broken replies and failed reads count as failures.
+    return (w.get("vlm") or {}).get("invalid", w.get("confidence", 0) == 0 and w.get("act") in IGNORE_DEFAULT)
+
+
 def unusable_answers(path):
     """(slices asked of the model, slices with no usable answer, the analysis) for a saved analysis. A refusal or
-    other reply with no label in it is saved as 'other' with confidence 0."""
+    malformed reply counts as a failure. Valid uncertainty goes to review."""
     with open(path, encoding="utf-8") as f:
         a = json.load(f)
     asked = bad = 0
@@ -2048,7 +2188,7 @@ def unusable_answers(path):
         if w.get("source") not in ("vlm", "none"):          # idle stretches and your own labels weren't asked
             continue
         asked += 1
-        bad += w.get("confidence", 0) == 0.0 and w.get("act") in IGNORE_DEFAULT
+        bad += unusable_window(w)
     return asked, bad, a
 
 
@@ -2056,7 +2196,7 @@ def reject_analysis(path, a):
     """Un-train a video whose answers were unusable: forget those answers (so they are asked again) and mark it
     unfinished, so it isn't counted as trained or built into the library."""
     for w in a["windows"]:
-        if w.get("source") in ("vlm", "none") and w.get("confidence", 0) == 0.0 and w.get("act") in IGNORE_DEFAULT:
+        if w.get("source") in ("vlm", "none") and unusable_window(w):
             w["vlm"] = None
     a["complete"] = False
     write_json(path, a, indent=1)
@@ -2125,7 +2265,7 @@ def auto_pass(args, roots):
             dup += 1
         else:
             seen.add(fp)
-            if state == "done":
+            if state == "done" and not getattr(args, "recheck", False):
                 done += 1
             else:
                 todo.append((v, s))
@@ -2495,11 +2635,101 @@ def adopt_old_cache():
         print(f"Copied {moved} earlier trained video(s) from {old} into {DEFAULT_CACHE} (the old folder is left as it was).")
 
 
-def main():
-    adopt_old_cache()
-    if len(sys.argv) == 1:
+def score_predictions(pairs):
+    """One vote per tested window. Abstentions count as misses for recall."""
+    total = len(pairs)
+    attempted = sum(pred != "unknown" for _, pred in pairs)
+    correct = sum(pred == actual for actual, pred in pairs)
+    def ratio(a, b):
+        return round(a / b, 4) if b else None
+    result = {"windows": total, "coverage": ratio(attempted, total), "accuracy": ratio(correct, total),
+              "accuracy_when_decided": ratio(correct, attempted), "by_label": {}, "confusions": {}}
+    for label in sorted({x for pair in pairs for x in pair} - {"unknown"}):
+        n = sum(y == label for y, _ in pairs)
+        predicted = sum(p == label for _, p in pairs)
+        tp = pairs.count((label, label))
+        result["by_label"][label] = {"actual": n, "predicted": predicted, "false_positives": predicted - tp,
+                                     "precision": ratio(tp, predicted), "recall": ratio(tp, n)}
+    for actual, pred in pairs:
+        if actual != pred:
+            key = f"{actual} -> {pred}"
+            result["confusions"][key] = result["confusions"].get(key, 0) + 1
+    return result
+
+
+def benchmark(args):
+    """Fresh inference only. Never save predictions to the training cache or send the checked label."""
+    args.acts, _ = load_acts(args.cache)
+    args.hints = {}
+    pool = {}
+    for a in saved_analyses(args.cache):
+        video = find_video(a, args.training)
+        if not video:
+            continue
+        for w in a.get("windows", []):
+            if w.get("source") != "manual" or w.get("act") not in args.acts or not w.get("features"):
+                continue
+            if w["end"] - w["start"] < 0.6:
+                continue
+            pool.setdefault(w["act"], []).append((video, w))
+    if not pool:
+        sys.exit("No checked windows with available video. Save reviewed labels first and keep the videos in place.")
+    if not args.model:
         try:
-            wizard()
+            models = [m for m in list_models(args.vlm_url, args.api_key) if "embed" not in m.lower()]
+        except urllib.error.HTTPError as err:
+            if err.code not in (401, 403):
+                sys.exit(str(err))
+            _, models, args.api_key = unlock_server(args.vlm_url, args.api_key)
+        except (OSError, ValueError) as err:
+            sys.exit(f"Start the LM Studio server or specify --vlm-url and --model. {err}")
+        if not models:
+            sys.exit("Load a vision model first.")
+        for i, name in enumerate(models, 1):
+            print(f"  {i}. {name}")
+        choice = ask("Vision model number", "1" if len(models) == 1 else "")
+        if not choice.isdigit() or not 1 <= int(choice) <= len(models):
+            sys.exit("Choose a listed model number.")
+        args.model = models[int(choice) - 1]
+    err = self_test(args)
+    if err:
+        report(err)
+        sys.exit(1)
+    sample = []
+    for label, rows in sorted(pool.items()):
+        random.Random(17).shuffle(rows)
+        sample.extend(rows[:args.per_label])
+    random.Random(42).shuffle(sample)
+    identity = [(os.path.abspath(v), w["start"], w["end"], w["act"]) for v, w in sample]
+    sample_id = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:12]
+    print(f"Testing {len(sample)} checked windows on {args.model} (sample {sample_id})")
+    pairs, errors = [], 0
+    with STOP:
+        try:
+            for video, w in sample:
+                if STOP.check():
+                    raise StopRequested()
+                result = query_window(args, video, w["start"], w["end"], w["features"], list(args.acts))
+                if not result or result.get("invalid"):
+                    errors += 1
+                pred = result["act"] if result and result.get("confidence", 0) >= 0.5 else "unknown"
+                pairs.append((w["act"], pred))
+        except (KeyboardInterrupt, StopRequested):
+            sys.exit("Benchmark stopped. No training data changed.")
+    report_data = dict(model=args.model, sample=sample_id, failed_reads_or_replies=errors,
+                       frames=args.frames, width=args.width, **score_predictions(pairs))
+    print(json.dumps(report_data, indent=2))
+    if args.report:
+        with open(args.report, "x", encoding="utf-8") as f:
+            json.dump(report_data, f, indent=2)
+
+
+def main():
+    if sys.argv[1:2] != ["benchmark"]:
+        adopt_old_cache()
+    if len(sys.argv) == 1 or sys.argv[1:] == ["--recheck"]:
+        try:
+            wizard(recheck=len(sys.argv) > 1)
         except KeyboardInterrupt:
             print("\nStopped. Run again to continue where you left off.")
         return
@@ -2508,7 +2738,7 @@ def main():
 
     def vlm_opts(p):
         p.add_argument("--vlm-url", default=os.environ.get("VLM_URL", "http://localhost:11434/v1"),
-                       help="OpenAI-compatible base URL (default: Ollama). Use '' to disable.")
+                       help="OpenAI-compatible base URL (benchmark defaults to local LM Studio, others to Ollama).")
         p.add_argument("--model", default=os.environ.get("VLM_MODEL", "gemma4"), help="vision model name as your server lists it (e.g. `ollama list`)")
         p.add_argument("--api-key", default=os.environ.get("VLM_API_KEY", ""))
         p.add_argument("--timeout", type=int, default=300)
@@ -2521,6 +2751,7 @@ def main():
     a.add_argument("--window", type=float, default=10.0, help="seconds per analysis window")
     a.add_argument("--frames", type=int, default=4, help="frames sent to the VLM per window")
     a.add_argument("--width", type=int, default=640, help="frame width sent to the VLM")
+    a.add_argument("--recheck", action="store_true", help="also classify the unlabelled gaps in a partial CSV")
     a.add_argument("--vlm-notes", action="store_true", help="still query the VLM for notes when labels csv exists")
     a.add_argument("--cache", default=DEFAULT_CACHE, help=f"where training is saved (default: {DEFAULT_CACHE})")
     vlm_opts(a)
@@ -2536,6 +2767,7 @@ def main():
     u.add_argument("--out", default=DEFAULT_OUT, help="where the motion library is written")
     u.add_argument("--taste", default=None, help="taste profile exported from the extension (default: handy-profile.json next to the cache)")
     u.add_argument("--max-motifs", type=int, default=60, help="phrases kept per act")
+    u.add_argument("--recheck", action="store_true", help="revisit finished pairs, refresh stale predictions and fill gaps")
     u.add_argument("--no-build", action="store_true", help="train only; don't rebuild motion_library.json")
     u.add_argument("--limit", type=int, default=0, help="train at most this many new videos this run (0 = all)")
     u.add_argument("--watch", type=float, default=float(os.environ.get("WATCH_HOURS") or 0), metavar="HOURS", help="keep running: look for new files every N hours")
@@ -2560,7 +2792,31 @@ def main():
     b.add_argument("--summary-model", default="")
     vlm_opts(b)
 
+    bench = sub.add_parser("benchmark", help="score fresh predictions against checked windows without changing training")
+    bench.add_argument("--cache", default=DEFAULT_CACHE)
+    bench.add_argument("--training", default=os.path.join(ROOT, "training"))
+    bench.add_argument("--per-label", type=int, default=10)
+    bench.add_argument("--report", help="optional new JSON file for the scores")
+    bench.add_argument("--frames", type=int, default=4)
+    bench.add_argument("--width", type=int, default=640)
+    vlm_opts(bench)
+    bench.set_defaults(model="", vlm_url="http://localhost:1234/v1")
+
     args = ap.parse_args()
+    if args.cmd == "benchmark":
+        if args.per_label < 1 or args.frames < 2 or args.width < 2:
+            ap.error("Use --per-label >= 1 and --frames and --width >= 2.")
+        if args.report and os.path.exists(args.report):
+            ap.error("Choose a new report filename.")
+        print(f"Benchmark sends sampled frames to {args.vlm_url}")
+        return benchmark(args)
+    if args.cmd in ("auto", "analyze"):
+        if not math.isfinite(args.window) or args.window < 0.6 or args.frames < 2 or args.width < 2:
+            ap.error("Use a window of at least 0.6 seconds, at least two frames and a positive width >= 2.")
+        if args.recheck and not args.vlm_url:
+            ap.error("--recheck requires a vision model.")
+        if args.cmd == "auto" and args.recheck and (args.watch or args.limit):
+            ap.error("Use --recheck for a single pass without --watch or --limit.")
     if args.cmd == "auto":
         sys.exit(auto_main(args))
     if args.cmd == "review":

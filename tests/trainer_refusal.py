@@ -9,6 +9,7 @@ Checks that `trainer.py auto`
   - once the model gives real answers, the same videos are asked again and finish.
 Needs python3 + ffmpeg.
 """
+from mock_contacts import evidence
 import http.server
 import json
 import os
@@ -35,8 +36,9 @@ class VLM(http.server.BaseHTTPRequestHandler):
             content = "I'm sorry, but I can't help with describing that image."
         else:
             mode["calls"] += 1
-            m = re.search(r"from (\d+)s to", text)
-            content = json.dumps({"act": "blowjob" if m and int(m.group(1)) < 30 else "handjob", "position": "x", "who_moves": "her",
+            m = re.search(r"from (\d+)(?:\.\d+)?s to", text)
+            act = "blowjob" if m and int(m.group(1)) < 30 else "handjob"
+            content = json.dumps({"act": act, **evidence(b, act), "position": "x", "who_moves": "her",
                                   "movement": "m", "correspondence": "c", "confidence": 0.9})
         out = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(out)

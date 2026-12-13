@@ -2,6 +2,36 @@
 
 The goal: when a scene turns into, say, a blowjob, the device should move like one, with the uneven rhythm, the tip focus and the occasional deep stroke or pause. It shouldn't run a canned loop. You teach this with videos you already have good hand-made scripts for.
 
+## Testing label accuracy on Windows
+
+1. Unpack the update into a new folder. Keep your original folder, cache and motion library as a backup. No extension reinstall is needed for these trainer changes.
+2. For a clean trial, put a few matching video and script pairs in a test folder without label CSVs. Start LM Studio locally, run **Train.bat**, choose that test folder and select **Detailed** (5 seconds, four 640-pixel-wide frames). A saved detail choice takes precedence over the new default. Use 3 seconds when cuts are frequent. The command line still defaults to 10 seconds.
+3. In **Review**, watch a mix of ordinary clips, known errors, actual positive examples and difficult lookalikes. Check correct rows as well as correcting mistakes. Save only rows you verified. Don't use “check all” to create test data. Use **other** for a clear non-match. Leave ambiguous rows unchecked. Skip building until you are satisfied.
+4. Run **Benchmark.bat** with LM Studio running on localhost port 1234. Choose a vision model and record the results. Load another model, run again and compare the same sample ID. This uses the saved checked windows with accessible videos, up to 10 per label, including manual CSV labels. It asks again with no saved answers or personal motion hints. The act menu is shared. It leaves your training cache and library alone. The model sees the images and motion description. It never gets the correct answer or your review notes.
+5. For a larger test, run the following from the extracted **handy-adaptive** folder. Pick a different output name each time.
+
+```powershell
+py trainer/trainer.py benchmark --per-label 25 --report model-A.json
+```
+
+**Reading the results.** Precision measures how often a predicted label was right. Recall measures how many true examples it found. Coverage measures how often it made a decision. Unknowns count as misses in accuracy and recall. A model that never predicts a difficult class has undefined precision (null), and zero recall if there were real examples. Confusions show the correct label followed by the prediction. Check failed reads and malformed replies before comparing models. Scores count windows, so adjacent windows are correlated. Balance the sample across videos and reserve whole videos for the final comparison. A handful of hand-picked mistakes is useful for debugging but cannot estimate typical performance.
+
+### Rechecking previous work
+
+For a trial on previous work, copy the old **handy_cache** folder into the new installation before running **Recheck.bat**. For a small trial select a subfolder of paired files. The library build uses the entire current cache, even when you only recheck a subfolder. To isolate a trial, start with an empty cache. Use the same launcher to resume after a stop. **Train.bat** still skips completed pairs.
+
+Recheck reads the newest labels CSV, preserves manual labels, fills gaps, retries malformed replies and refreshes stale model answers. If the CSV is missing it uses saved manual windows. A CSV copied wholesale from an old review sheet counts as manual input, including any wrong guesses. Correct it before rechecking. Matching cached predictions are reused when the model ID, endpoint, time bounds, frame settings, video size and modification time, definitions, hints and classifier revision agree. If you swap weights under an unchanged model ID, use a fresh cache or a different model ID.
+
+The CLI equivalent is `py trainer/trainer.py auto "D:\\TestPairs" --recheck --window 5 --vlm-url http://localhost:1234/v1 --model YOUR_MODEL_ID --no-build`. Use the guided review page or run `py trainer/trainer.py review`. After review, build and import **motion_library.json** into Handy Adaptive in Marinara.
+
+### How evidence affects labels
+
+The model reports the active contact per frame and whether the action changed. For an act, a strict majority of sampled frames must support one contact with at least two votes. A different visible contact or a reported change sends the window to **unknown**. **titjob** also requires a model confidence of at least 0.80 and agreement on a second set of offset frames. The second request uses the same model and omits the initial answer and script. These are conservative heuristics. Confidence is self-reported, and the model can repeat a mistake. Review badges explain rejected candidates. A build skips unknowns and unverified legacy automatic **titjob** labels. Manual labels take priority.
+
+The new labels are **oral_manual**, **spooning**, **prone**, **seated** and **intercourse**. The last is a fallback for clear intercourse when posture is uncertain. The library includes only labels with usable motion. The trainer builds motion statistics and phrases. It does not fine-tune model weights.
+
+**Privacy.** Benchmark.bat targets local LM Studio. The other launchers discover servers, including VLM_URL if set. Check the displayed endpoint before proceeding. Remote servers receive sampled JPEG frames, definitions and motion context. Cache files and review CSVs may contain local paths, labels and descriptions. Keep those private. Only use material you are authorized to process.
+
 ## How the pieces fit
 
 ```
@@ -73,7 +103,7 @@ Useful options:
 | `--labels "blowjob,handjob,riding,..."` | your own act vocabulary |
 | `--vlm-url http://localhost:1234/v1` | LM Studio / other servers |
 
-Vision results are cached, so re-running is fast.
+Vision results are cached. See the recheck instructions above for refreshing earlier predictions.
 
 ## 4. Review and correct (important)
 

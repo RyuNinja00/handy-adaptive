@@ -15,6 +15,7 @@ Checks that it
   - builds the motion library, and a read-only share is enough.
 Needs python3 + ffmpeg.
 """
+from mock_contacts import evidence
 import http.server
 import json
 import os
@@ -40,10 +41,10 @@ class VLM(http.server.BaseHTTPRequestHandler):
         if "connection test" not in text:
             calls["n"] += 1
             time.sleep(calls["delay"])
-        m = re.search(r"from (\d+)s to", text)
+        m = re.search(r"from (\d+)(?:\.\d+)?s to", text)
         act = "blowjob" if m and int(m.group(1)) < 30 else "handjob"
         out = json.dumps({"choices": [{"message": {"content": json.dumps(
-            {"act": act, "position": "x", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]}).encode()
+            {"act": act, **evidence(b, act), "position": "x", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(out)
 
     def log_message(self, *a):

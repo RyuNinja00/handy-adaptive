@@ -10,6 +10,7 @@
   - the next analysis run and the build use the corrections.
 Needs python3, ffmpeg and Playwright for Python.
 """
+from mock_contacts import evidence
 import http.server
 import json
 import os
@@ -40,11 +41,11 @@ class VLM(http.server.BaseHTTPRequestHandler):
         if "connection test" in text:
             return self._send({"choices": [{"message": {"content": '{"ok": true}'}}]})
         calls["n"] += 1
-        m = re.search(r"from (\d+)s to", text)
+        m = re.search(r"from (\d+)(?:\.\d+)?s to", text)
         start = int(m.group(1)) if m else 0
         conf = 0.45 if 20 <= start < 30 else 0.9          # one unsure stretch
         self._send({"choices": [{"message": {"content": json.dumps(
-            {"act": "blowjob", "position": "kneeling", "who_moves": "her", "movement": "bobs", "correspondence": "c", "confidence": conf})}}]})
+            {"act": "blowjob", **evidence(b, "blowjob"), "position": "kneeling", "who_moves": "her", "movement": "bobs", "correspondence": "c", "confidence": conf})}}]})
 
     def _send(self, o):
         out = json.dumps(o).encode()

@@ -10,6 +10,7 @@
   - an address that cannot be reached asks again instead of ending the program.
 Needs python3 + ffmpeg.
 """
+from mock_contacts import evidence
 import http.server
 import json
 import os
@@ -47,7 +48,7 @@ class VLM(http.server.BaseHTTPRequestHandler):
         if "connection test" in text:
             return self._send({"choices": [{"message": {"content": '{"ok": true}'}}]})
         self._send({"choices": [{"message": {"content": json.dumps(
-            {"act": "blowjob", "position": "x", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]})
+            {"act": "blowjob", **evidence(json.loads(body), "blowjob"), "position": "x", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]})
 
     def _send(self, o):
         out = json.dumps(o).encode()

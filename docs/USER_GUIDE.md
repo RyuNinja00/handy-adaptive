@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.17.4.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.18.0.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -310,6 +310,8 @@ If your server needs a key, add `--api-key YOURKEY`.
 
 ## Part 9 — Run the analysis
 
+For existing training, use **Recheck.bat** to revisit finished pairs. For model comparisons use **Benchmark.bat** after saving checked rows. See [the accuracy guide](../TRAINING.md#testing-label-accuracy-on-windows) for test design, evidence requirements and privacy.
+
 ### Easy way: guided mode (recommended)
 
 1. **Start your model server.**
@@ -337,7 +339,7 @@ The trainer comes with a list of common acts, each with a short description. You
 
 **The description is what makes it work.** The vision model doesn't know what you mean by a name, so every question it's asked includes each act's description. Say what you'd see and how it differs from similar acts. For example: *"Holds it all the way down at the base for a few seconds, may pull off coughing. Not regular deepthroat strokes."* The description also goes into the motion library, so the chat AI knows when to use the act.
 
-It also learns from your corrections. Once you've labeled an act yourself a couple of times (Part 10), the vision model is also shown how your examples of it move on the stroker (for example *"holds still at the base for 3 s; usually lasts about 4 s"*). Its first guesses get closer to yours as you train more.
+It also learns from your corrections. Once you've labeled an act yourself a couple of times (Part 10), the vision model is also shown how your examples of it move on the stroker (for example *"holds still at the base for 3 s"*). Use Benchmark.bat to check its guesses against reviewed examples.
 
 Ways to add acts:
 - Guided mode asks (above).
@@ -346,7 +348,7 @@ Ways to add acts:
 
 Your list and descriptions are saved in `handy_cache/acts.json`. To rewrite a description completely, edit that file in any text editor. You can also change the built-in descriptions there.
 
-For short acts, choose **Detailed** or **Very detailed**. With 10-second slices, a 3-second moment is blended into what's around it, and a 3-second label you type in a label file is ignored.
+For short acts, choose **Detailed** or **Very detailed**. A 10-second slice can blend several actions. Saved manual label boundaries split those slices.
 
 ### Stopping and carrying on
 

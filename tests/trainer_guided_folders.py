@@ -10,6 +10,7 @@
   - a new pair added later is the only one trained.
 Needs python3 + ffmpeg.
 """
+from mock_contacts import evidence
 import http.server
 import json
 import os
@@ -36,7 +37,7 @@ class VLM(http.server.BaseHTTPRequestHandler):
             return self._send({"choices": [{"message": {"content": '{"ok": true}'}}]})
         state["calls"] += 1
         self._send({"choices": [{"message": {"content": json.dumps(
-            {"act": "blowjob", "position": "x", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]})
+            {"act": "blowjob", **evidence(b, "blowjob"), "position": "x", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]})
 
     def _send(self, o):
         out = json.dumps(o).encode()

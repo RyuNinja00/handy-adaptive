@@ -1,0 +1,30 @@
+Handy Adaptive trainer  |  Windows
+
+1. Right-click the ZIP and choose Extract All. Open the extracted folder.
+2. In LM Studio, load your vision model and start the server under Developer
+   on port 1234. Leave LM Studio running.
+3. Double-click Start Trainer.bat. If Windows hides file extensions, look
+   for Start Trainer. Leave its window open. A local browser page opens.
+4. Click Browse and choose a small folder with matching files, such as
+   scene.mp4 and scene.funscript. Subfolders count. Choose your vision
+   model if prompted. Click Install & train. Future runs say Start training.
+5. Click Review labels. Check a few predictions, fix errors, and click Save.
+   Return to the trainer tab and click Build library, then Show in folder.
+6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
+   and select the file you just built. Use Exit on the trainer page when done.
+
+First run needs internet and several GB of space. If prompted, allow the
+launcher to install Python 3.12 or install the 64-bit version yourself.
+Video tools and the frame classifier install automatically on your first run.
+Leave Advanced options alone to start. No device connection is needed.
+
+If no page appears, copy the private address from the launcher window.
+If no model appears, check the LM Studio server and click Retry.
+To interrupt analysis, use Stop & save and wait for the stopped message.
+Resume with the same folder, model, interval and Recheck selection.
+
+Upgrading from a previous trainer? Keep the old installation as a backup.
+To reuse checked labels, copy the old handy_cache folder beside Start Trainer
+before opening it. Select Recheck to revisit older predictions. Checked
+labels and existing .labels.csv files take precedence. Build uses the whole
+cache. Start with an empty cache and no labels CSVs for an isolated trial.

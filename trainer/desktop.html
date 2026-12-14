@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handy Adaptive • Trainer</title>
+<style>
+:root{color-scheme:dark;--bg:#111218;--surface:#1b1d26;--line:#363947;--text:#f4f3fa;--sub:#b7b9c9;--pink:#ff85bb;--green:#78dcba;--warn:#ffc58e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:780px;padding:0 18px;margin:0 auto 42px}
+header,.row,.spread{display:flex;align-items:center;gap:10px}
+header,.spread{justify-content:space-between}
+header{padding:18px 0;border-bottom:1px solid var(--line)}
+.brand{font-size:17px;font-weight:650;letter-spacing:-.35px;display:flex;align-items:center;gap:10px}
+svg{color:var(--pink)}
+h1{font-size:clamp(24px,4vw,32px);letter-spacing:-1.2px;margin:24px 0 2px;line-height:1.25}
+h2{font-size:17px;letter-spacing:-.25px;margin:0}
+p{margin:4px 0 0;color:var(--sub)}
+section{border:1px solid var(--line);background:var(--surface);border-radius:14px;margin-top:18px}
+.block{padding:19px 22px}
+.block+.block{border-top:1px solid var(--line)}
+.num{display:inline-flex;width:25px;height:25px;align-items:center;justify-content:center;font-size:14px;background:#392738;color:var(--pink);border-radius:50%;margin-right:9px}
+label,button,input,select{font:inherit;color:inherit}
+button,input:not([type=checkbox]),select{padding:10px 13px;background:var(--bg);border:1px solid #494d5c;border-radius:8px;min-width:0}
+input:not([type=checkbox]),select{flex:1;width:100%}
+input[type=checkbox]{accent-color:var(--pink);margin:0 7px 0 0}
+button,summary{font-weight:600;cursor:pointer}
+button{white-space:nowrap;background:#292c37}
+button:hover:enabled{border-color:var(--pink)}
+button:disabled{opacity:.52;cursor:default}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.primary{color:#271322;background:var(--pink);border-color:transparent;padding:11px 20px}
+.primary:hover:enabled{background:#ffa4cb}
+.ghost{border:0;background:none;padding:5px;color:var(--sub)}
+.ghost:hover:enabled,summary:hover,a{color:var(--pink)}
+label,.small,summary,.ghost,footer{font-size:14px}
+.small,summary,footer{color:var(--sub)}
+.pad{margin-top:12px}
+.ok{color:var(--green)}
+.warning{color:var(--warn)}
+#feedback,#message,#path,#connection{overflow-wrap:anywhere}
+#message{font-weight:550}
+#status{padding:16px 20px;border-radius:12px;border:1px solid var(--line);background:var(--surface);margin-top:14px}
+progress{accent-color:var(--pink);width:100%;display:block;height:10px;margin:10px 0}
+[hidden]{display:none!important}
+footer{margin-top:17px}
+details .row{flex-wrap:wrap}
+details select{flex-basis:200px}
+@media(max-width:560px){.block{padding:16px}.spread{align-items:stretch;flex-direction:column}.row{flex-wrap:wrap}button{white-space:normal}.row input,.row select{flex-basis:140px}h1{margin-top:18px}}
+</style>
+<main>
+<header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
+<div class="row"><span class="small">Local trainer</span><button class="ghost" id="quit">Exit</button></div></header>
+<div id="app">
+<h1>Train your motion library</h1>
+<p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
+<section>
+<div class="block">
+<h2><span class="num">1</span>Choose a folder</h2>
+<div class="row pad"><input aria-label="Folder with videos and scripts" id="folder" spellcheck="false" placeholder="Paste a folder path or click Browse"><button id="browse">Browse…</button></div>
+<p class="small">Use matching names like <strong>scene.mp4</strong> and <strong>scene.funscript</strong>. Subfolders are included.</p>
+</div>
+<div class="block">
+<h2><span class="num">2</span>Connect LM Studio</h2>
+<div class="row pad"><select id="model" aria-label="Vision model"><option value="">Looking for models…</option></select><button id="retry">Retry</button></div>
+<div id="auth" hidden class="pad"><input type="password" id="key" placeholder="LM Studio API key for this session" aria-label="LM Studio API key" autocomplete="off"></div>
+<p class="small" id="connection" role="status"></p>
+</div>
+<div class="block">
+<div class="spread"><h2><span class="num">3</span>Analyze videos</h2><button id="train" class="primary" disabled>Start training</button></div>
+<p class="small pad" id="mode"></p>
+<div class="pad" id="existing" hidden><label><input id="recheck" type="checkbox">Recheck finished pairs in this folder and keep manual labels</label></div>
+<p id="setup" class="small pad" hidden>First run installs video tools, PyTorch and <a href="https://huggingface.co/gooner-dan/jav-act-classifier" target="_blank" rel="noreferrer">classifier weights</a> (1.22 GB plus dependencies). Allow several GB of free space. <a href="https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m/blob/main/LICENSE.md" target="_blank" rel="noreferrer">DINOv3 terms</a></p>
+<details class="pad"><summary>Advanced options</summary>
+<div class="row pad"><label for="window">Analysis interval</label><select id="window"><option value="3">3 seconds · most detail</option><option value="5">5 seconds · balanced</option><option value="10">10 seconds · fastest</option></select></div>
+<div class="row pad"><label for="device">Classifier</label><select id="device"><option value="cpu">CPU · recommended</option><option value="cuda">NVIDIA CUDA 12.8</option></select><button id="repair">Repair / switch</button></div>
+<p class="small">Repair reinstalls dependencies and verifies weights. CPU leaves GPU memory for LM Studio.</p>
+<button class="pad" id="benchmark">Benchmark checked labels</button>
+<p class="small">Compare the initial model with hybrid results after saving checked rows.</p>
+</details>
+</div>
+</section>
+<p id="feedback" role="alert" class="warning"></p>
+<div id="status" hidden><div class="spread"><div role="status" id="message"></div><button id="stop" hidden>Stop &amp; save</button></div><progress id="progress" max="100"></progress></div>
+<section class="block">
+<div class="spread"><h2><span class="num">4</span>Review and export</h2>
+<div class="row"><button id="review" disabled>Review labels</button><button id="build" disabled>Build library</button></div></div>
+<p class="small pad">Save corrections in the review tab, then return here. Build uses all saved training in this installation.</p>
+<div id="result" hidden><p class="pad small" id="path"></p><button class="pad" id="show">Show in folder</button></div>
+</section>
+<footer>Frames go to LM Studio on this computer (port 1234). The trainer remembers your folder, model and interval locally.</footer>
+</div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const token = location.hash.slice(1) || sessionStorage.getItem("trainer");
+if (token) sessionStorage.setItem("trainer", token);
+history.replaceState(null, "", "/trainer");
+let state={}, pending=false, preferred="", timer, probing=false;
+async function request(action, params={}) {
+  let r;
+  try {r=await fetch("/trainer",{method:"POST",headers:{"Content-Type":"application/json","X-Trainer":token||""},body:JSON.stringify({action,...params})});}
+  catch {throw new Error("Trainer disconnected. Reopen Start Trainer and use the new tab.");}
+  const result=await r.json();
+  if(result.error && action!=="models") throw new Error(result.error);
+  return result;
+}
+function warn(e){$("feedback").textContent=e.message||e}
+function render(){
+  const busy=state.busy||pending, canRun=!!$("model").value&&!probing;
+  for(const id of ["folder","browse","window","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
+  $("train").disabled=busy||!canRun||!$("folder").value.trim();
+  $("train").textContent=busy?"Please wait…":state.device?"Start training":"Install & train";
+  $("retry").disabled=busy||probing;
+  $("benchmark").disabled=busy||!state.cache||!canRun;
+  $("build").disabled=$("review").disabled=busy||!state.cache;
+  $("existing").hidden=!state.cache;
+  $("mode").textContent=(state.device||"cpu").toUpperCase()+" classifier · "+$("window").value+"-second intervals · "+($("recheck").checked?"Recheck selected folder":"Skip finished pairs and resume partial work");
+  $("setup").hidden=!!state.device;
+  $("status").hidden=!state.message;
+  $("message").textContent=state.message||"";
+  $("message").className=state.state==="error"?"warning":busy?"":"ok";
+  $("progress").hidden=!state.busy;
+  if(state.percent==null)$("progress").removeAttribute("value");else $("progress").value=state.percent;
+  $("stop").hidden=!state.busy||state.state!=="working";
+  $("result").hidden=!state.output;
+  $("path").textContent=state.output?"Last library  ·  "+state.output:"";
+  $("show").hidden=!navigator.userAgent.includes("Windows");
+  $("review").classList.toggle("primary",state.state==="done");
+}
+async function connect(){
+  const prev=$("model").value||preferred;
+  probing=true;
+  $("connection").textContent="Checking the local server…";render();
+  try{
+    const r=await request("models",{key:$("key").value});
+    const list=r.models||[], m=$("model");
+    m.replaceChildren(new Option(list.length?"Choose a vision model":"No model connected",""));
+    for(const id of list) m.add(new Option(id,id));
+    m.value=list.includes(prev)?prev:list.length===1?list[0]:"";
+    $("auth").hidden=!r.auth && !$("key").value;
+    $("connection").textContent=r.error||"Connected locally. Use a vision model that accepts images.";
+    $("connection").className="small "+(r.error?"warning":"ok");
+    $("retry").textContent=r.error?"Retry":"Refresh";
+  }catch(e){warn(e)}finally{probing=false;render()}
+}
+async function refresh(first=false){
+  clearTimeout(timer);
+  try{
+    const s=await request(first?"init":"status");
+    if(first){
+      $("folder").value=s.prefs.folder||"";
+      preferred=s.prefs.model||"";
+      $("window").value=String(s.prefs.window||3);
+    }
+    if(first||s.device!==state.device)$("device").value=s.device||"cpu";
+    state=s;render();
+    if(state.busy)timer=setTimeout(()=>refresh(),800);
+    if(first)connect();
+  }catch(e){warn(e)}
+}
+async function run(action){
+  if(pending)return;
+  if(action==="repair"&&!confirm("Install or repair the selected classifier and video tools? This may download several GB."))return;
+  if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
+  pending=true;warn("");render();
+  try{
+    await request(action,{install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
+       window:$("window").value,recheck:$("recheck").checked,device:$("device").value});
+    await refresh();
+    if(action!=="stop")$("status").scrollIntoView({block:"nearest"});
+  }catch(e){warn(e)}finally{pending=false;render()}
+}
+for(const id of ["train","build","benchmark","repair","stop"])$(id).onclick=()=>run(id);
+for(const id of ["folder","window","model","recheck"])$(id).oninput=render;
+$("retry").onclick=connect;
+$("key").onkeydown=e=>{if(e.key==="Enter")connect()};
+$("browse").onclick=async()=>{
+  warn("");$("browse").disabled=true;
+  try{const r=await request("browse");if(r.folder)$("folder").value=r.folder}
+  catch(e){warn(e)}finally{render()}
+};
+$("show").onclick=()=>request("show").catch(warn);
+$("review").onclick=()=>window.open("/","_blank","noopener");
+$("quit").onclick=async()=>{
+  try{await request("quit");$("app").innerHTML="<h1>Trainer closed</h1><p>You can close this tab.</p>";$("quit").hidden=true}
+  catch(e){warn(e)}
+};
+refresh(true);
+</script>
+</html>

@@ -35,7 +35,7 @@ def weights(download=False):
         if verified(dst, sha):
             continue
         if not download:
-            raise RuntimeError(f"Missing or incorrect {name}. Run Hybrid.bat setup first.")
+            raise RuntimeError(f"Missing or incorrect {name}. Open Advanced options in Start Trainer and choose Repair.")
         MODELS.mkdir(exist_ok=True, parents=True)
         part = dst.with_suffix(".part")
         print(f"Downloading {repo}/{filename}", flush=True)

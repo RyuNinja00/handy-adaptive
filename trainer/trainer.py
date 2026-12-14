@@ -389,6 +389,7 @@ class StopKey:
 
     def __init__(self):
         self.requested, self._tty, self._win = False, None, None
+        self.cancelled = None
 
     def __enter__(self):
         self.requested = False
@@ -427,7 +428,7 @@ class StopKey:
                         self.requested = True
         except Exception:  # noqa: BLE001
             pass
-        return self.requested
+        return self.requested or bool(self.cancelled and self.cancelled())
 
 
 STOP = StopKey()
@@ -454,9 +455,13 @@ def stoppable(fn, *a, **k):
 
 
 # ----------------------------------------------------------------- video + VLM
+def ffmpeg_path():
+    return os.environ.get("HANDY_FFMPEG") or "ffmpeg"
+
+
 def grab_frame(video, t_sec, width):
     # -nostdin + no stdin: ffmpeg must not read the keyboard, or it swallows the S (stop) key and resets the terminal
-    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", f"{t_sec:.2f}", "-i", video,
+    cmd = [ffmpeg_path(), "-nostdin", "-loglevel", "error", "-ss", f"{t_sec:.2f}", "-i", video,
            "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "5",
            "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
     try:
@@ -554,7 +559,7 @@ def chat(args, system, content, max_tokens=500):
                  **({"Authorization": f"Bearer {args.api_key}"} if args.api_key else {})})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=args.timeout) as r:
+            with getattr(args, "urlopen", urllib.request.urlopen)(req, timeout=args.timeout) as r:
                 return json.load(r)["choices"][0]["message"]["content"] or ""
         except urllib.error.HTTPError as e:
             raw = e.read().decode("utf-8", "replace")
@@ -759,7 +764,7 @@ def load_specialist(args):
         from specialist import Classifier
         args.specialist = Classifier(args.device)
     except Exception as exc:
-        sys.exit(f"Hybrid mode could not start. {exc}\nRun Hybrid.bat setup or use standard mode.")
+        sys.exit(f"Hybrid mode could not start. {exc}\nOpen Advanced in Start Trainer and choose Repair, or use standard mode.")
 
 
 def motion_points(ext, s, e):
@@ -1143,6 +1148,8 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
     """Slice by slice, saving after every one that asked the vision model (that's the slow part)."""
     first, last = ext[0][0] / 1000.0, ext[-1][0] / 1000.0
     for s, e in slice_bounds(first, last, args.window, manual):
+        if getattr(args, "progress", None):
+            args.progress(s, last)
         if STOP.check():
             raise StopRequested()
         span = slice_points(ext, s * 1000, e * 1000)
@@ -1318,7 +1325,7 @@ def build(args):
     ignore = IGNORE_DEFAULT | set(x.strip().lower() for x in (args.ignore or "").split(",") if x.strip())
     files = []
     for p in args.analyses:
-        files += glob.glob(os.path.join(p, "*.analysis.json")) if os.path.isdir(p) else glob.glob(p)
+        files += glob.glob(os.path.join(glob.escape(p), "*.analysis.json")) if os.path.isdir(p) else glob.glob(p)
     if not files:
         sys.exit("no *.analysis.json files given")
     if getattr(args, "complete_only", False):      # leave out videos that were stopped part-way
@@ -1630,7 +1637,7 @@ def save_review(cache, sid, rows):
 class ReviewServer:
     """A small local web server for the review page (only reachable from this computer)."""
 
-    def __init__(self, cache, training_dir, root=ROOT, port=0):
+    def __init__(self, cache, training_dir, root=ROOT, port=0, desktop=None):
         import http.server
         import socketserver
         self.cache, self.training_dir, self.root = cache, training_dir, root
@@ -1646,6 +1653,8 @@ class ReviewServer:
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
                 for k, v in (extra or {}).items():
                     self.send_header(k, v)
                 self.end_headers()
@@ -1656,6 +1665,11 @@ class ReviewServer:
 
             def do_GET(self):
                 from urllib.parse import urlparse, parse_qs, unquote
+                if desktop:
+                    if not desktop.allowed(self):
+                        return self.send(403, {"error": "Open the local trainer link."})
+                    if self.path == "/trainer":
+                        return self.send(200, desktop.page(), "text/html; charset=utf-8")
                 u = urlparse(self.path)
                 parts = [unquote(p) for p in u.path.strip("/").split("/")]
                 try:
@@ -1714,6 +1728,18 @@ class ReviewServer:
                     pass
 
             def do_POST(self):
+                if desktop:
+                    if not desktop.allowed(self):
+                        return self.send(403, {"error": "Open the local trainer link."})
+                    if self.path == "/trainer":
+                        return desktop.command(self)
+                    with desktop.lock:
+                        if desktop.busy:
+                            return self.send(409, {"error": "Wait for training to finish before saving edits."})
+                        return self.save_edits()
+                return self.save_edits()
+
+            def save_edits(self):
                 from urllib.parse import unquote
                 parts = [unquote(p) for p in self.path.strip("/").split("/")]
                 try:
@@ -1779,10 +1805,10 @@ SERVERS = [("LM Studio", "http://localhost:1234/v1"), ("Ollama", "http://localho
            ("llama.cpp", "http://localhost:8080/v1"), ("KoboldCpp", "http://localhost:5001/v1")]
 
 
-def list_models(url, api_key=""):
+def list_models(url, api_key="", opener=None):
     req = urllib.request.Request(url.rstrip("/") + "/models",
                                  headers={"Authorization": f"Bearer {api_key}"} if api_key else {})
-    with urllib.request.urlopen(req, timeout=3) as r:
+    with (opener or urllib.request.urlopen)(req, timeout=3) as r:
         return [m.get("id") for m in json.load(r).get("data", []) if m.get("id")]
 
 
@@ -1952,7 +1978,7 @@ def wizard(recheck=False, hybrid=False, device="cpu"):
     print(" (advanced users: run  python trainer.py --help  for options)")
     print("=" * 64)
 
-    if not shutil.which("ffmpeg"):
+    if not shutil.which(ffmpeg_path()):
         print("\n! ffmpeg was not found. Install it first:")
         print("    Windows:  winget install Gyan.FFmpeg   (then open a NEW window)")
         print("    macOS:    brew install ffmpeg")
@@ -2152,8 +2178,8 @@ def wizard(recheck=False, hybrid=False, device="cpu"):
     out = os.path.join(root, "motion_library.json")
     build(argparse.Namespace(analyses=[cache], out=out, min_confidence=0.5, max_motifs=60, ignore=None, taste=taste,
                              summary_url="", summary_model="", model=model, api_key="", timeout=300))
-    print(f"\nDone! Import this file in SillyTavern (Extensions > Handy Adaptive >")
-    print(f"Import motion_library.json):\n  {out}")
+    print(f"\nDone! Open Handy Adaptive in Marinara or SillyTavern and choose")
+    print(f"Import motion_library.json:\n  {out}")
     print("\nOnce it feels right, you can delete the videos and scripts from the training folder: your training")
     print(f"and labels are kept in {cache}. (Labels can still be corrected later with: python trainer.py review)")
 
@@ -2259,7 +2285,7 @@ def video_seconds(path):
                     return float(out)
             except ValueError:                  # ffprobe printed something else: read ffmpeg's Duration line instead
                 pass
-        err = _tool_text(["ffmpeg", "-hide_banner", "-i", path])[1]
+        err = _tool_text([ffmpeg_path(), "-hide_banner", "-i", path])[1]
         m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
         return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
@@ -2665,7 +2691,7 @@ def auto_main(args):
         if not os.path.isdir(r):
             print(f"! {r} is not a folder (is the share mounted?)", file=sys.stderr)
             return 1
-    if not shutil.which("ffmpeg"):
+    if not shutil.which(ffmpeg_path()):
         print("! ffmpeg was not found", file=sys.stderr)
         return 1
     args.script = args.labels_csv = args.labels = None

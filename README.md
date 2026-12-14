@@ -1,14 +1,15 @@
-# Handy Adaptive (SillyTavern + Marinara Engine) v0.19.0
+# Handy Adaptive (SillyTavern + Marinara Engine) v0.19.1
 
 The AI describes **what** is happening in the scene, the extension improvises **how** the device moves using motion learned from your hand-scripted videos, and your live feedback tunes it to your taste over time.
 
-📖 **New here? Follow the [complete step-by-step User Guide](docs/USER_GUIDE.md)**: installation, setup, training, daily use, troubleshooting and reference.
+**[Download the Windows trainer](dist/handy-adaptive-trainer.zip)** · [Setup guide](TRAINING.md#hybrid-trainer-on-windows)
 
-🍝 **Using [Marinara Engine](https://github.com/Pasta-Devs/Marinara-Engine)?** Import `dist/handy-adaptive-marinara.zip` as an External Extension. It's the same extension with a small compatibility layer. See **[docs/MARINARA.md](docs/MARINARA.md)**.
+Extract the ZIP, start LM Studio with a vision model on port 1234 and double-click **Start Trainer.bat**. The trainer opens on this computer. Choose a folder and click **Install & train**. Import the resulting motion_library.json in Handy Adaptive. Existing Marinara users can keep their extension.
 
-[Marinara ZIP](dist/handy-adaptive-marinara.zip) · [SillyTavern ZIP](dist/handy-adaptive-v0.19.0.zip)
+**Installing the chat extension for the first time?** Choose the package for your chat app.
 
-**Trainer v0.19.0** adds an optional local frame classifier, depth and posture checks, and a paired benchmark. [Start with Hybrid.bat](TRAINING.md#hybrid-trainer-on-windows). The regular launchers remain available.
+- [Marinara extension](dist/handy-adaptive-marinara.zip) · [Marinara installation](docs/MARINARA.md)
+- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.19.1.zip) · [Complete user guide](docs/USER_GUIDE.md)
 
 ## Install (SillyTavern)
 1. Copy the `handy-adaptive` folder into `SillyTavern/data/<your-user>/extensions/` (or `public/scripts/extensions/third-party/`), or push it to a git repo and use **Extensions → Install extension**.

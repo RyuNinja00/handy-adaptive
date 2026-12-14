@@ -29,8 +29,12 @@ def package(name, files):
 marinara = dist / "marinara"
 package("handy-adaptive-marinara.zip", [(p.relative_to(marinara).as_posix(), p)
                                         for p in marinara.rglob("*") if p.is_file()])
-paths = ["index.js", "synth.js", "charstyle.js", "style.css", "manifest.json", "README.md",
+desktop = ["Start Trainer.bat", "START HERE.txt", "trainer/desktop.html", "trainer/desktop.py"]
+paths = desktop + ["index.js", "synth.js", "charstyle.js", "style.css", "manifest.json", "README.md",
          "TRAINING.md", "Hybrid.bat", "trainer/hybrid_setup.py", "trainer/hybrid.py", "trainer/specialist.py",
          "Train.bat", "Recheck.bat", "Benchmark.bat", "train.command", "trainer/trainer.py", "trainer/review.html",
          "docs/USER_GUIDE.md", "docs/MARINARA.md"]
 package(f"handy-adaptive-v{version}.zip", [("handy-adaptive/" + p, root / p) for p in paths])
+
+quick = desktop + [p for p in paths if p.startswith("trainer/") and p not in desktop]
+package("handy-adaptive-trainer.zip", [("Handy Trainer/" + p, root / p) for p in quick])

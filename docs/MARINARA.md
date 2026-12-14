@@ -42,7 +42,7 @@ The **Handy** panel appears at the bottom-right, the same panel as in SillyTaver
 4. Check that the line at the top says **AI instructions: active**.
 5. Calibrate (📏 in the panel) and do the hardware test from Part 5 of the User Guide.
 
-To use your trained motion library, use **Import motion_library.json** in the settings window. The file is the same one SillyTavern uses.
+To train on Windows, [download the trainer ZIP](../dist/handy-adaptive-trainer.zip), extract it and open **Start Trainer.bat**. See [quick setup](../TRAINING.md#hybrid-trainer-on-windows). To use your trained motion library, use **Import motion_library.json** in the settings window. The file is the same one SillyTavern uses.
 
 ## What it adds to Marinara
 

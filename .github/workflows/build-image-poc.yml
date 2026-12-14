@@ -28,3 +28,20 @@ jobs:
       - run: python scripts/package-release.py --check
       - run: npm test
       - run: node --check image-bridge/server.mjs && git diff --exit-code -- dist/marinara && test -z "$(git ls-files --others --exclude-standard dist)"
+  windows-trainer:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the Windows launcher in the extracted ZIP
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'Trainer test'
+          Expand-Archive dist/handy-adaptive-trainer.zip -DestinationPath $folder
+          $batch = Join-Path $folder 'Handy Trainer/Start Trainer.bat'
+          $result = & $batch --check
+          $result
+          if ($result -notcontains 'Trainer startup check passed.') { throw 'Launcher check failed' }

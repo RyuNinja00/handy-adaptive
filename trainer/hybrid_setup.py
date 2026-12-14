@@ -26,18 +26,28 @@ def setup(device):
     print("https://huggingface.co/gooner-dan/jav-act-classifier")
     if input("Install the local classifier and dependencies? [y/N] ").lower().strip() != "y":
         return False
+    install(device)
+    return True
+
+
+def install(device, execute=run, progress=print):
+    if device not in ("cpu", "cuda"):
+        raise ValueError("Choose CPU or CUDA.")
+    progress("1/4   Preparing a private Python environment")
     HOME.mkdir(exist_ok=True)
     DEVICE.unlink(missing_ok=True)
-    run(sys.executable, "-m", "venv", PY.parents[1])
+    execute(sys.executable, "-m", "venv", PY.parents[1])
+    progress("2/4   Installing PyTorch and video tools. The first download may take several minutes.")
     index = "cpu" if device == "cpu" else "cu128"
-    run(PY, "-m", "pip", "install", "--upgrade", "pip")
-    run(PY, "-m", "pip", "install", "--index-url", "https://download.pytorch.org/whl/" + index,
+    execute(PY, "-m", "pip", "install", "--upgrade", "pip")
+    execute(PY, "-m", "pip", "install", "--index-url", "https://download.pytorch.org/whl/" + index,
         "torch==2.10.0+" + index, "torchvision==0.25.0+" + index)
-    run(PY, "-m", "pip", "install", "timm==1.0.32", "safetensors>=0.5.3", "pillow>=11")
-    run(PY, CHECK, "--download")
-    run(PY, CHECK, device)
+    execute(PY, "-m", "pip", "install", "timm==1.0.32", "safetensors>=0.5.3", "pillow>=11", "imageio-ffmpeg==0.6.0")
+    progress("3/4   Downloading and verifying the two model files")
+    execute(PY, CHECK, "--download")
+    progress("4/4   Checking the classifier with a test image")
+    execute(PY, CHECK, device)
     DEVICE.write_text(device, encoding="ascii")
-    return True
 
 
 def main():

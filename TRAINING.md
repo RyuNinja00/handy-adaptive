@@ -1,20 +1,32 @@
-# Teaching the AI how acts *move*
-
-The goal: when a scene turns into, say, a blowjob, the device should move like one, with the uneven rhythm, the tip focus and the occasional deep stroke or pause. It shouldn't run a canned loop. You teach this with videos you already have good hand-made scripts for.
+# Train a motion library
 
 ## Hybrid trainer on Windows
 
-Use **Hybrid.bat** for the two-model pipeline. The standard launchers still work without PyTorch. This update changes training only. Your current Marinara installation can import the result.
+**[Download the trainer ZIP](dist/handy-adaptive-trainer.zip)** and choose **Extract All**. Keep the folder somewhere writable. You can keep your existing Marinara extension. No device connection is needed for training.
 
-1. Extract the full versioned ZIP in a short, writable path such as `C:\Handy\Hybrid`. Keep your old installation intact. Install 64-bit Python 3.12 and FFmpeg if needed. The setup supports Python 3.10 to 3.13.
-2. Launch **Hybrid.bat** and start with **1 CPU**. This keeps GPU memory available for your vision model. Setup creates a private Python environment in `.hybrid`, installs dependencies and downloads about 1.22 GB of model weights. It verifies SHA-256 hashes and runs a synthetic image test. Allow several GB of free space. Setup requires internet access. Model inference uses the downloaded local weights.
-3. Start your local LM Studio server on port 1234, load a vision model, and check the address the trainer displays. The launcher sets VLM_URL to localhost. Guided discovery also tries other local servers and can ask you for an address. Using a remote endpoint sends sampled frames to that endpoint.
-4. Choose **1 Recheck** for previously processed videos, or **2 Train new pairs** for a fresh trial. Select a small folder with matched videos and scripts. Choose **Very detailed (3 seconds)** for brief oral or posture changes. This costs more inference time. Use 5 seconds for longer scenes.
-5. Watch the review rows. Check representative correct labels as well as errors. Save your edits and build the library. Import **motion_library.json** into Handy Adaptive. A label needs usable motion before it appears in the library.
-6. Reopen **Hybrid.bat**, choose **3 Benchmark**, and select the same vision model. You get both decisions on the same reviewed windows. The report in `.hybrid/comparison-*.json` contains aggregate metrics, the model identifier and sample ID. It omits frames, paths and notes. No training data is changed.
-7. Use **4 Review** for corrections or **5 Repair** to change devices. CUDA mode uses the PyTorch CUDA 12.8 build and requires a compatible NVIDIA driver plus free VRAM alongside the vision model. Return to CPU mode if either model runs out of memory.
+1. **Start LM Studio.** Load a vision model and start its server under **Developer** on port **1234**.
+2. **Double-click Start Trainer.bat** in the extracted folder. Leave the launcher window open. The trainer opens in your browser. If the page does not open, paste the private address from the window into your browser.
+3. **Click Browse** and choose a small folder with matching files like scene.mp4 and scene.funscript. The trainer also searches subfolders. If several models appear, choose your vision model.
+4. **Click Install & train.** On later runs the button says **Start training**. Leave the defaults for a first trial. The three-second interval helps with short changes. The classifier runs on the CPU to leave GPU memory for LM Studio.
+5. **Review labels** opens a new tab. Watch a few intervals, check correct labels, fix errors and click **Save**. Return to the trainer tab and click **Build library**. Use **Show in folder** to find the result.
+6. In Marinara, open **Handy Adaptive** settings, click **Import motion_library.json** and select that file. Choose **Exit** in the trainer when finished.
 
-**Existing training.** To preserve checked labels while experimenting, copy the old handy_cache into the extracted folder and use option 1. Do not copy the old Python environment. Unchecked guesses in labels CSVs are treated as human input, so verify them first. Completed files outside the selected folder remain in the cache and contribute to the build. A clean trial should start with an empty cache and no labels CSVs. Do not run two trainers on the same cache.
+### First run and troubleshooting
+
+- **Python missing** — Accept the offer to install Python 3.12 with WinGet, or install [64-bit Python 3.12](https://www.python.org/downloads/windows/) with pip and Tcl/Tk. Versions 3.10 through 3.13 are supported. Reopen Start Trainer after a manual install.
+- **No model** — Check that your LM Studio server is running on port 1234. Click **Retry**. If authentication is on, enter the key and retry. The page checks a test image before analyzing your videos.
+- **Installation** — Allow internet access and several GB of free space. Setup installs Python dependencies and FFmpeg in .hybrid and verifies about 1.22 GB of model weights. **Advanced options → Repair / switch** retries setup or switches devices. CUDA requires a compatible NVIDIA driver and enough free VRAM for both models.
+- **Stop or resume** — Click **Stop & save** and wait for confirmation. Start again with the same folder, model, interval and Recheck setting. Saved work is reused. Keep the launcher open while training or reviewing.
+- **No usable labels** — Check the matched filenames and look at handy_cache/unpaired.txt if skips are reported. In review, save corrections for intervals with usable movement. Rebuild after editing. Review and build work with LM Studio off.
+- **Privacy** — The page connects to LM Studio at 127.0.0.1 on port 1234. Use a local vision model. The launcher remembers your folder, model and interval locally. It does not write your key to preferences. The cache and library can contain paths, labels and model notes. Keep them private.
+
+### Previous training and accuracy checks
+
+Back up the old installation. To reuse past labels, copy **handy_cache** beside Start Trainer before opening it. Leave the old Python environment behind. Tick **Recheck** to revisit completed pairs in the selected folder and keep manual labels. Check any existing .labels.csv files first because they count as manual input. Build uses the entire cache, including partial work. For an isolated trial, use an empty cache and a small folder with no label CSVs.
+
+After checking both correct and incorrect examples, choose **Advanced options → Benchmark checked labels**. The comparison uses the same windows before and after hybrid checks. Reports in .hybrid/comparison-*.json omit frames, paths and notes. The benchmark leaves training unchanged.
+
+The full repository also contains **Hybrid.bat** for the original console menu and **Train.bat** for the single-model workflow. You can skip the console instructions below when using Start Trainer.
 
 ### What the two models decide
 
@@ -43,6 +55,8 @@ The normalized script convention is 0 at the base and 100 at the tip. Starting t
 The same --hybrid and --device cpu or cuda options work with analyze and auto. For a repository checkout, tests/hybrid_local_smoke.py checks the installed classifier on synthetic frames. The ordinary test suite uses fixture scores and requires no model download.
 
 ## Testing label accuracy on Windows
+
+The following steps use the optional single-model console launchers in the full package.
 
 1. Unpack the update into a new folder. Keep your original folder, cache and motion library as a backup. No extension reinstall is needed for these trainer changes.
 2. For a clean trial, put a few matching video and script pairs in a test folder without label CSVs. Start LM Studio locally, run **Train.bat**, choose that test folder and select **Detailed** (5 seconds, four 640-pixel-wide frames). A saved detail choice takes precedence over the new default. Use 3 seconds when cuts are frequent. The command line still defaults to 10 seconds.

@@ -26,7 +26,10 @@ Keep the trainer on your PC. Training searches all subfolders.
 If no page appears, copy the private address from the launcher window.
 If no model appears, check the LM Studio server and click Retry.
 To interrupt analysis, use Stop & save and wait for the stopped message.
-Resume with the same folder, model, interval and Recheck selection.
+Resume with the same folder, model, interval, classifier mode and Recheck setting.
+Progress is per video. An estimate appears after three new intervals.
+For a quicker first pass, try Fast classifier under Advanced options.
+It skips mirrored copies of frames and may change scores.
 
 Upgrading from a previous trainer? Keep the old installation as a backup.
 To reuse checked labels, copy the old handy_cache folder beside Start Trainer

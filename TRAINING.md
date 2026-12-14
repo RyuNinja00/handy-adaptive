@@ -11,6 +11,15 @@
 5. **Review labels** opens a new tab. Watch a few intervals, check correct labels, fix errors and click **Save**. Return to the trainer tab and click **Build library**. Use **Show in folder** to find the result.
 6. In Marinara, open **Handy Adaptive** settings, click **Import motion_library.json** and select that file. Choose **Exit** in the trainer when finished.
 
+### Speed and progress
+
+The bar measures the **current video**. The queue counter changes when a file finishes. The timestamp is the point reached in the script. Each section ends at an interval boundary or a manual label boundary. The estimate starts after three newly analyzed intervals and uses the last 20 at most. It excludes fast cache hits from the average and can overestimate remaining work if many later intervals are idle or already checked. The step timer shows how long the current operation has taken. A long wait alone cannot tell you whether a model has stalled.
+
+- **Default** keeps four primary samples and the usual verification rules. FFmpeg reads nearby samples together, with independent seeks as a fallback. On CPU the classifier runs alongside the local vision request. CUDA keeps them sequential to avoid sharing GPU memory under load.
+- **Advanced options → Fast classifier** skips evaluating horizontal mirror copies. It preserves original frames, script timing and verification checks but may change scores. Compare results with **Benchmark checked labels** before relying on it for difficult scenes.
+- **Analysis interval** of five seconds reduces the number of model requests for long scenes. Keep three seconds if short changes matter.
+- **Resuming** works best with the same mode, interval, device, model and source files. The default accepts matching predictions from v0.19.2. Changing Fast classifier gives new predictions a different cache key. Finished files stay skipped unless you select Recheck. Stop and wait for confirmation before replacing trainer files.
+
 ### Network folders
 
 Keep the trainer on your PC. Select the network folder with **Browse**, or paste the full path, such as `\\server\share`, `//server/share` or `Z:\Videos`. A share root is supported. **Check folder** tests whether Windows can list the folder, even with LM Studio off. It does not open media or modify the share. Training also searches subfolders, so choose a smaller subfolder if you only want to analyze a few files.

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
@@ -38,6 +39,7 @@ class Vision(http.server.BaseHTTPRequestHandler):
         if "connection test" in content[0]["text"]:
             reply = dict(ok=True)
         else:
+            time.sleep(1.1)  # let the UI poll the in-flight interval
             reply = dict(act="blowjob", contacts=["mouth"]*(len(content)-1), changed=False, confidence=.94)
         self.send_json(dict(choices=[dict(message=dict(content=json.dumps(reply)))]))
 
@@ -74,6 +76,9 @@ def check_page(package, videos, url):
         assert not (package/"handy_cache").exists()
         p.fill("#folder", str(videos))
         p.click("#train")
+        p.wait_for_selector("#videoDetail:visible")
+        assert "Video 1 of 1" in p.inner_text("#message")
+        assert "/ 2 intervals" in p.inner_text("#intervals")
         p.wait_for_function("['done','error'].includes(state.state) && !state.busy && !pending")
         assert "Finished 1" in p.inner_text("#message"), p.inner_text("#message")
         data = json.loads((package/"handy_cache"/"fixture.analysis.json").read_text())
@@ -90,6 +95,7 @@ def check_page(package, videos, url):
         p.wait_for_selector("#auth:visible")
         assert p.input_value("#folder") == str(videos)
         p.click("#build")
+        p.wait_for_function("state.state==='built' && !state.busy")
         p.wait_for_selector("#path:visible")
         assert "doggy" in json.loads((package/"motion_library.json").read_text())["acts"]
         assert "Marinara" in p.inner_text("#message")

@@ -434,7 +434,7 @@ class StopKey:
 STOP = StopKey()
 
 
-def stoppable(fn, *a, **k):
+def stoppable(fn, *a, during=None, **k):
     """Run a slow call (a vision-model request) so that pressing S stops at once instead of waiting for it."""
     out = {}
 
@@ -445,6 +445,11 @@ def stoppable(fn, *a, **k):
             out["e"] = e
     th = threading.Thread(target=target, daemon=True)
     th.start()
+    if during is not None:
+        # Run native CPU inference on the calling thread. Only the HTTP wait is interruptible.
+        during()
+        if STOP.check():
+            raise StopRequested()
     while th.is_alive():
         th.join(0.15)
         if STOP.check():
@@ -469,6 +474,36 @@ def grab_frame(video, t_sec, width):
         return r.stdout if r.returncode == 0 and r.stdout else None
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def grab_many(video, times, width):
+    """Read a short ordered burst with one FFmpeg seek. Preserve the old per-frame fallback."""
+    stamps = [float(f"{x:.2f}") for x in times]  # same centisecond precision as grab_frame
+    if (2 <= len(times) <= 8 and stamps[-1] - stamps[0] <= 12
+            and all(a < b for a, b in zip(stamps, stamps[1:]))):
+        # FFmpeg rebases PTS after a seek. Round each endpoint in stream ticks
+        # before subtracting to avoid shifting boundary samples by a frame.
+        # If targets collide or the stream lacks timestamps, fall back below.
+        ticks = [f"(round({stamp:.2f}/TB)-round({stamps[0]:.2f}/TB))" for stamp in stamps]
+        expr = "+".join(f"gte(pts,{x})*if(isnan(prev_pts),1,lt(prev_pts,{x}))" for x in ticks)
+        cmd = [ffmpeg_path(), "-nostdin", "-loglevel", "error", "-ss", f"{stamps[0]:.2f}",
+               "-t", f"{stamps[-1]-stamps[0]+1:.2f}", "-i", video, "-frames:v", str(len(times)),
+               "-vf", f"select='{expr}',scale={width}:-2", "-vsync", "0", "-q:v", "5",
+               "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
+        try:
+            res = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+            pieces = res.stdout.split(b"\xff\xd9")
+            if (res.returncode == 0 and len(pieces) == len(times)+1 and not pieces[-1]
+                    and all(p.startswith(b"\xff\xd8") for p in pieces[:-1])):
+                return [p+b"\xff\xd9" for p in pieces[:-1]]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return [grab_frame(video, t, width) for t in times]
+
+
+def stage(args, message):
+    if getattr(args, "progress", None):
+        args.progress.stage(message)
 
 
 def act_menu(acts, hints):
@@ -763,6 +798,9 @@ def load_specialist(args):
     try:
         from specialist import Classifier
         args.specialist = Classifier(args.device)
+        if getattr(args, "fast", False):
+            args.specialist.mirror = False
+            args.specialist.version += "-single"
     except Exception as exc:
         sys.exit(f"Hybrid mode could not start. {exc}\nOpen Advanced in Start Trainer and choose Repair, or use standard mode.")
 
@@ -793,11 +831,13 @@ def refine(args, video, s, e, frames, width, vlm, scores):
             times = depth["times"]
         else:
             times = [round(s + (e - s) * (i + (.25 if i % 2 == 0 else .75)) / n, 3) for i in range(n)]
-        focused = [grab_frame(video, t, width) for t in times]
+        stage(args, "Reading verification frames")
+        focused = grab_many(video, times, width)
         if len(focused) < 2 or not all(focused):
             return abstain(vlm, "focused sample unavailable", True)
         trace["times"] = times
         prompt = hybrid.prompt(oral, len(focused))
+        stage(args, "LM Studio verification")
         d = json_answer(stoppable(visual_request, args, prompt, focused))
         obs = d.get("observations")
         valid = ({"near_base", "partial"} if oral else set(hybrid.POSES)) | {"other", "hidden"}
@@ -840,7 +880,10 @@ def query_window(args, video, s, e, feat, labels):
     while level < len(ladder):
         n, width = ladder[level]
         times = [s + (e - s) * (i + 0.5) / n for i in range(n)]
-        frames = [fr for fr in (grab_frame(video, x, width) for x in times) if fr]
+        stage(args, "Reading frames")
+        frames = [fr for fr in grab_many(video, times, width) if fr]
+        if STOP.check():
+            raise StopRequested()
         if len(frames) < 2:
             print(f"  ! could not read frames at {fmt_time(s)} (is ffmpeg installed? is the video readable?)")
             return None
@@ -848,23 +891,36 @@ def query_window(args, video, s, e, feat, labels):
               end="", flush=True)
         try:
             specialist = getattr(args, "specialist", None)
-            if specialist:
-                # Do not abandon a running native inference thread during shutdown.
+            scores = None
+
+            def classify():
+                nonlocal scores
                 scores = specialist.score(frames)
+                stage(args, "Waiting for LM Studio")
+
+            # Overlap independent work when the local classifier leaves the GPU to the VLM.
+            overlap = specialist is not None and getattr(args, "device", None) == "cpu"
+            if overlap:
+                stage(args, "CPU classifier and LM Studio")
+            elif specialist is not None:
+                stage(args, "Frame classifier")
+                classify()
                 if STOP.check():
                     raise StopRequested()
             else:
-                scores = None
-            vlm = stoppable(vlm_query, args, frames, s, e, feat, labels)
+                stage(args, "Waiting for LM Studio")
+            vlm = stoppable(vlm_query, args, frames, s, e, feat, labels,
+                            during=classify if overlap else None)
             vlm.update(frame_count=len(frames), width=width)
             if vlm["act"] == "titjob":
                 if vlm["confidence"] < 0.80:
                     vlm = abstain(vlm, "below confirmation threshold")
                 else:
                     # Sample different instants, avoiding the exact midpoints of pass one.
-                    extra = [grab_frame(video, s + (e - s) * (i + (0.25 if i % 2 == 0 else 0.75)) / n, width)
-                             for i in range(n)]
-                    extra = [fr for fr in extra if fr]
+                    stage(args, "Reading verification frames")
+                    verify_times = [s + (e - s) * (i + (0.25 if i % 2 == 0 else 0.75)) / n for i in range(n)]
+                    extra = [fr for fr in grab_many(video, verify_times, width) if fr]
+                    stage(args, "LM Studio verification")
                     check = stoppable(verify_contact, args, extra) if len(extra) >= 2 else []
                     vlm["verification"] = check
                     if not supports(check, "between_breasts"):
@@ -1072,7 +1128,7 @@ def analyze(args, video, script):
         return {**result, "windows": windows + tail, "complete": complete}
 
     try:
-        analyze_windows(args, video, ext, cached, manual, labels, windows, lambda: write_json(cache_path, snapshot(), indent=1))
+        analyze_windows(args, video, ext, cached, manual, labels, windows, lambda: write_json(cache_path, snapshot(), separators=(",", ":")))
     except (StopRequested, KeyboardInterrupt, SystemExit) as e:
         snap = snapshot()
         write_json(cache_path, snap, indent=1)
@@ -1147,9 +1203,11 @@ def label_window(w, vlm, row):
 def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
     """Slice by slice, saving after every one that asked the vision model (that's the slow part)."""
     first, last = ext[0][0] / 1000.0, ext[-1][0] / 1000.0
-    for s, e in slice_bounds(first, last, args.window, manual):
-        if getattr(args, "progress", None):
-            args.progress(s, last)
+    bounds = slice_bounds(first, last, args.window, manual)
+    progress = getattr(args, "progress", None)
+    for number, (s, e) in enumerate(bounds, 1):
+        if progress:
+            progress.begin(number, len(bounds), s, e, last)
         if STOP.check():
             raise StopRequested()
         span = slice_points(ext, s * 1000, e * 1000)
@@ -1160,6 +1218,8 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
         if feat is None and not row:
             w.update(act="idle", confidence=1.0, notes="", source="auto")
             windows.append(w)
+            if progress:
+                progress.complete(False)
             continue
         vlm = cached.get((w["start"], w["end"]))
         # Explicit rechecks fill gaps without sending checked windows for classification.
@@ -1178,6 +1238,8 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
 
         if need_vlm:
             save()
+        if progress:
+            progress.complete(bool(need_vlm))
 
 
 def merge_windows(windows, ignore):

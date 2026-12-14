@@ -122,8 +122,42 @@ def scan(folder, recheck, cancelled, progress=None):
     return todo, done, skipped
 
 
-def emit(message, percent=None, state="working"):
-    print("\n@status " + json.dumps(dict(message=message, percent=percent, state=state)), flush=True)
+def emit(message, percent=None, state="working", video=None):
+    print("\n@status " + json.dumps(dict(message=message, percent=percent, state=state, video=video)), flush=True)
+
+
+class VideoProgress:
+    """Report finished intervals separately from queue position and in-flight work."""
+    def __init__(self, index, total, video):
+        self.title = f"Video {index} of {total}   |   {Path(video).name}"
+        self.recent = []
+        self.fresh = 0
+        self.last_sent = -1
+
+    def begin(self, number, total, start, end, last):
+        self.done, self.total = number - 1, total
+        self.at, self.end, self.last = start, end, last
+        self.started = time.monotonic()
+
+    def stage(self, name):
+        recent = sum(self.recent) / len(self.recent) if self.recent else None
+        eta = round(recent * (self.total - self.done)) if len(self.recent) >= 3 else None
+        self.last_sent = time.monotonic()
+        emit(self.title, int(100 * self.done / self.total), video=dict(
+            done=self.done, total=self.total, analyzed=self.fresh, at=t.fmt_time(self.at),
+            last=t.fmt_time(self.last), stage=name, seconds=round(recent, 1) if recent else None,
+            eta=eta, in_slice=round(self.last_sent - self.started, 1)))
+
+    def complete(self, queried):
+        self.done += 1
+        self.at = self.end
+        if queried:
+            self.fresh += 1
+            self.recent = (self.recent + [time.monotonic() - self.started])[-20:]
+        if self.done == self.total:
+            self.stage("Finalizing video")
+        elif not queried and time.monotonic() - self.last_sent >= .5:
+            self.stage("Reading saved labels or idle intervals")
 
 
 def worker(job):
@@ -131,7 +165,7 @@ def worker(job):
     t.STOP.cancelled = Path(job["stop"]).exists
     args = argparse.Namespace(cache=str(CACHE), training=job["folder"], vlm_url=URL, urlopen=open_local,
                               model=job["model"], api_key=job["key"], timeout=300, device=job["device"],
-                              window=job["window"], no_system=job["no_system"], frames=4, width=640, recheck=job["recheck"],
+                              window=job["window"], fast=job["fast"], no_system=job["no_system"], frames=4, width=640, recheck=job["recheck"],
                               hybrid=True, script=None, labels_csv=None, labels=None, vlm_notes=False,
                               report=job.get("report"), per_label=10)
     if job["action"] == "benchmark":
@@ -145,10 +179,8 @@ def worker(job):
         if t.STOP.check():
             raise t.StopRequested()
 
-        def progress(at, end):
-            emit(f"Video {i+1} of {len(pairs)}   |   {t.fmt_time(at)} of {t.fmt_time(end)}",
-                 int(100 * (i + at / max(end, .01)) / len(pairs)))
-        args.progress = progress
+        args.progress = VideoProgress(i+1, len(pairs), video)
+        emit(args.progress.title + "   |   Loading script and saved work...", 0)
         if t.run_analyze(args, [args.training], pairs=[(video, script)], base=args.training) is None:
             raise t.StopRequested()
 
@@ -171,6 +203,7 @@ class Desktop:
         self.lock = threading.RLock()
         self.busy = False
         self.phase = dict(state="idle", message="")
+        self.updated = time.monotonic()
         self.closed = threading.Event()
         self.device = ready()
         if exe := ffmpeg():
@@ -188,14 +221,16 @@ class Desktop:
 
     def status(self):
         with self.lock:
-            return dict(**self.phase, busy=self.busy, device=self.device, cache=any(CACHE.glob("*.analysis.json")),
+            return dict(**self.phase, stage_age=int(time.monotonic()-self.updated),
+                        busy=self.busy, device=self.device, cache=any(CACHE.glob("*.analysis.json")),
                         output=str(OUT) if OUT.is_file() else "")
 
-    def update(self, message, percent=None, state="working"):
+    def update(self, message, percent=None, state="working", video=None):
         with self.lock:
             if state == "working" and self.stop.exists():
                 return
-            self.phase = dict(message=message, percent=percent, state=state)
+            self.updated = time.monotonic()
+            self.phase = dict(message=message, percent=percent, state=state, video=video)
 
     def command(self, req):
         token = req.headers.get("X-Trainer", "")
@@ -249,7 +284,8 @@ class Desktop:
             folder = str(obj.get("folder", "")).strip().strip('"')
             if action == "train" or (action == "benchmark" and folder):
                 folder = t.normalize_folder(folder)
-            job = dict(action=action, window=window, recheck=bool(obj.get("recheck")), key=key, folder=folder,
+            job = dict(action=action, window=window, fast=obj.get("fast") is True,
+                       recheck=bool(obj.get("recheck")), key=key, folder=folder,
                        model=str(obj.get("model", "")), device=self.device or "cpu", stop=str(self.stop))
             if action == "repair":
                 job["device"] = "cuda" if obj.get("device") == "cuda" else "cpu"
@@ -369,7 +405,7 @@ class Desktop:
             if not job["pairs"]:
                 raise ValueError("No usable pairs. See handy_cache/unpaired.txt for details.")
             self.server.training_dir = folder
-            t.write_json(str(PREFS), {k: job[k] for k in ("folder", "window", "model")})
+            t.write_json(str(PREFS), {k: job[k] for k in ("folder", "window", "model", "fast")})
         if self.stop.exists():
             raise t.StopRequested()
         self.update("Starting the local classifier...")

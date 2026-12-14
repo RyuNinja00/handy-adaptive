@@ -75,6 +75,7 @@ class Classifier:
         if device == "cpu":
             torch.set_num_threads(min(6, torch.get_num_threads()))
         self.device = device
+        self.mirror = True
         self.version = VERSION + "-" + device
         self.torch = torch
         self.dtype = (torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if device == "cuda" else torch.float32
@@ -108,9 +109,10 @@ class Classifier:
         with torch.inference_mode():
             for offset in range(0, len(frames), 2):
                 batch = torch.stack([self.transform(fr) for fr in frames[offset:offset+2]]).to(self.device, self.dtype)
-                x = self.net.forward_features(torch.cat((batch, batch.flip(-1))))
+                x = self.net.forward_features(torch.cat((batch, batch.flip(-1))) if self.mirror else batch)
                 feats = torch.cat((x[:, 0], x[:, self.net.num_prefix_tokens:].mean(1)), -1).float()
-                feats = sum(feats.chunk(2)) * 0.5
+                if self.mirror:
+                    feats = sum(feats.chunk(2)) * 0.5
                 z = (feats - self.mu) / self.sd
                 logits = torch.nn.functional.linear(z, self.w, self.b)
                 if not torch.isfinite(logits).all().item():

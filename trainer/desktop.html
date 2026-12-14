@@ -50,7 +50,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.19.2</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.19.3</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
@@ -75,6 +75,8 @@ details select{flex-basis:200px}
 <p id="setup" class="small pad" hidden>First run installs video tools, PyTorch and <a href="https://huggingface.co/gooner-dan/jav-act-classifier" target="_blank" rel="noreferrer">classifier weights</a> (1.22 GB plus dependencies). Allow several GB of free space. <a href="https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m/blob/main/LICENSE.md" target="_blank" rel="noreferrer">DINOv3 terms</a></p>
 <details class="pad"><summary>Advanced options</summary>
 <div class="row pad"><label for="window">Analysis interval</label><select id="window"><option value="3">3 seconds · most detail</option><option value="5">5 seconds · balanced</option><option value="10">10 seconds · fastest</option></select></div>
+<div class="pad"><label><input id="fast" type="checkbox">Fast classifier · skip mirrored copies</label></div>
+<p class="small">Keeps the same timestamps and verification checks. Scores may change. Keep this setting unchanged when resuming.</p>
 <div class="row pad"><label for="device">Classifier</label><select id="device"><option value="cpu">CPU · recommended</option><option value="cuda">NVIDIA CUDA 12.8</option></select><button id="repair">Repair / switch</button></div>
 <p class="small">Repair reinstalls dependencies and verifies weights. CPU leaves GPU memory for LM Studio.</p>
 <button class="pad" id="benchmark">Benchmark checked labels</button>
@@ -83,7 +85,11 @@ details select{flex-basis:200px}
 </div>
 </section>
 <p id="feedback" role="alert" class="warning"></p>
-<div id="status" hidden><div class="spread"><div role="status" id="message"></div><button id="stop" hidden>Stop &amp; save</button></div><progress id="progress" max="100"></progress></div>
+<div id="status" hidden><div class="spread"><div role="status" id="message"></div><button id="stop" hidden>Stop &amp; save</button></div><progress id="progress" max="100" aria-label="Current video progress"></progress>
+<div id="videoDetail" hidden>
+<div class="spread"><strong id="intervals"></strong><span id="timing" class="small"></span></div>
+<p id="phase" class="small"></p><p id="speed" class="small"></p>
+</div></div>
 <section class="block">
 <div class="spread"><h2><span class="num">4</span>Review and export</h2>
 <div class="row"><button id="review" disabled>Review labels</button><button id="build" disabled>Build library</button></div></div>
@@ -109,9 +115,14 @@ async function request(action, params={}) {
   return result;
 }
 function warn(e){$("feedback").textContent=e.message||e}
+function duration(seconds){
+  const s=Math.round(seconds),m=Math.floor(s/60);
+  if(m>=60)return Math.floor(m/60)+"h "+m%60+"m";
+  return m?m+"m "+s%60+"s":s+"s";
+}
 function render(){
   const busy=state.busy||pending, canRun=!!$("model").value&&!probing;
-  for(const id of ["folder","browse","window","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
+  for(const id of ["folder","browse","window","fast","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
   $("checkFolder").disabled=busy||checking||!$("folder").value.trim();
   $("train").disabled=busy||!canRun||!$("folder").value.trim();
   $("train").textContent=busy?"Please wait…":state.device?"Start training":"Install & train";
@@ -119,7 +130,7 @@ function render(){
   $("benchmark").disabled=busy||!state.cache||!canRun;
   $("build").disabled=$("review").disabled=busy||!state.cache;
   $("existing").hidden=!state.cache;
-  $("mode").textContent=(state.device||"cpu").toUpperCase()+" classifier · "+$("window").value+"-second intervals · "+($("recheck").checked?"Recheck selected folder":"Skip finished pairs and resume partial work");
+  $("mode").textContent=(state.device||"cpu").toUpperCase()+($("fast").checked?" fast classifier · ":" classifier · ")+$("window").value+"-second intervals · "+($("recheck").checked?"Recheck selected folder":"Skip finished pairs and resume partial work");
   $("setup").hidden=!!state.device;
   $("status").hidden=!state.message;
   $("message").textContent=state.message||"";
@@ -127,6 +138,17 @@ function render(){
   $("progress").hidden=!state.busy;
   if(state.percent==null)$("progress").removeAttribute("value");else $("progress").value=state.percent;
   $("stop").hidden=!state.busy||state.state!=="working";
+  const v=state.video;
+  $("videoDetail").hidden=!v;
+  if(v){
+    $("intervals").textContent=v.done+" / "+v.total+" intervals complete  ·  "+state.percent+"%";
+    $("timing").textContent=v.at+" of "+v.last;
+    const age=state.stage_age;
+    $("phase").textContent=v.stage+"  ·  "+duration(age)+" in this step";
+    $("phase").className=age>=90?"small warning":"small";
+    const left=v.done===v.total?"Finished":v.eta==null?"Estimating after 3 new intervals":"~"+duration(Math.max(1,v.eta-v.in_slice-age))+" left in this video";
+    $("speed").textContent=(v.seconds!=null?v.seconds+"s per new interval  ·  ":"")+left;
+  }
   $("result").hidden=!state.output;
   $("path").textContent=state.output?"Last library  ·  "+state.output:"";
   $("show").hidden=!navigator.userAgent.includes("Windows");
@@ -148,21 +170,32 @@ async function connect(){
     $("retry").textContent=r.error?"Retry":"Refresh";
   }catch(e){warn(e)}finally{probing=false;render()}
 }
+let refreshID=0, offline=false;
 async function refresh(first=false){
+  const id=++refreshID;
   clearTimeout(timer);
   try{
     const s=await request(first?"init":"status");
+    if(id!==refreshID)return;
+    if(offline){warn("");offline=false}
     if(first){
       $("folder").value=s.prefs.folder||"";
       preferred=s.prefs.model||"";
+      $("fast").checked=s.prefs.fast===true;
       $("window").value=String(s.prefs.window||3);
     }
     if(first||s.device!==state.device)$("device").value=s.device||"cpu";
     state=s;render();
     if(state.busy)timer=setTimeout(()=>refresh(),800);
     if(first)connect();
-  }catch(e){warn(e)}
+  }catch(e){
+    if(id!==refreshID)return;
+    offline=true;
+    warn("Status unavailable. Retrying automatically. Keep the launcher open.");
+    timer=setTimeout(()=>refresh(first),2500);
+  }
 }
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state.busy)refresh()});
 async function run(action){
   if(pending)return;
   if(action==="repair"&&!confirm("Install or repair the selected classifier and video tools? This may download several GB."))return;
@@ -170,13 +203,13 @@ async function run(action){
   pending=true;warn("");render();
   try{
     await request(action,{install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
-       window:$("window").value,recheck:$("recheck").checked,device:$("device").value});
+       window:$("window").value,fast:$("fast").checked,recheck:$("recheck").checked,device:$("device").value});
     await refresh();
     if(action!=="stop")$("status").scrollIntoView({block:"nearest"});
   }catch(e){warn(e)}finally{pending=false;render()}
 }
 for(const id of ["train","build","benchmark","repair","stop"])$(id).onclick=()=>run(id);
-for(const id of ["window","model","recheck"])$(id).oninput=render;
+for(const id of ["window","model","fast","recheck"])$(id).oninput=render;
 function folderNote(message,kind=""){
   $("folderResult").textContent=message;
   $("folderResult").className="small "+kind;

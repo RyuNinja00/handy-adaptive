@@ -94,14 +94,17 @@ def browse():
         raise ValueError("The folder picker is unavailable. Paste the folder path in the box instead.") from None
 
 
-def scan(folder, recheck, cancelled):
-    if not folder or not os.path.isabs(folder) or not os.path.isdir(folder):
-        raise ValueError("Choose a folder on this computer. Use Browse or paste its full path.")
-    pairs, skipped, _, unreadable = t.scan_pairs([folder])
+def scan(folder, recheck, cancelled, progress=None):
+    t.check_folder(folder)
+    pairs, skipped, _, unreadable = t.scan_pairs([folder], cancelled=cancelled, progress=progress, strict_root=True)
     if not pairs:
-        raise ValueError("No matching pairs. Check folder access and use matching names like scene.mp4 and scene.funscript.")
+        if unreadable:
+            raise ValueError(f"No pairs found. Could not list {len(unreadable)} folder(s), including {unreadable[0]}.")
+        raise ValueError("Folder accessible, but no matching pairs. Use names like scene.mp4 and scene.funscript.")
     index, seen, todo, done = t.trained_index(str(CACHE)), set(), [], 0
-    for v, sc in pairs:
+    for i, (v, sc) in enumerate(pairs, 1):
+        if progress and (i == 1 or i % 25 == 0):
+            progress(f"Checking script {i} of {len(pairs)}...")
         if cancelled():
             raise t.StopRequested()
         state, fp = t.pair_status(argparse.Namespace(cache=str(CACHE)), v, sc, index)
@@ -220,7 +223,10 @@ class Desktop:
         if action == "models":
             return models(key)
         if action == "browse":
-            return dict(folder=browse())
+            folder = browse()
+            return dict(folder=t.normalize_folder(folder) if folder else "")
+        if action == "check-folder":
+            return dict(folder=t.check_folder(t.normalize_folder(str(obj.get("folder", "")))))
         with self.lock:
             if action == "stop" and self.busy and self.phase["state"] == "working":
                 self.stop.touch()
@@ -241,6 +247,8 @@ class Desktop:
             if window not in (3, 5, 10):
                 raise ValueError("Choose a listed interval.")
             folder = str(obj.get("folder", "")).strip().strip('"')
+            if action == "train" or (action == "benchmark" and folder):
+                folder = t.normalize_folder(folder)
             job = dict(action=action, window=window, recheck=bool(obj.get("recheck")), key=key, folder=folder,
                        model=str(obj.get("model", "")), device=self.device or "cpu", stop=str(self.stop))
             if action == "repair":
@@ -315,7 +323,7 @@ class Desktop:
                                100, "built")
         if action == "train":
             self.update("Matching videos and scripts in this folder and its subfolders...")
-            todo, done, skipped = scan(folder, job["recheck"], self.stop.exists)
+            todo, done, skipped = scan(folder, job["recheck"], self.stop.exists, self.update)
             if not todo and done:
                 return self.update(f"All {done} usable pairs are already trained. Review labels, build, or select Recheck.", 100, "done")
             if not todo:
@@ -347,7 +355,8 @@ class Desktop:
         else:
             self.update(f"Checking video lengths for {len(todo)} pairs...")
             job["pairs"] = []
-            for video, script in todo:
+            for i, (video, script) in enumerate(todo, 1):
+                self.update(f"Checking video length {i} of {len(todo)}...")
                 if self.stop.exists():
                     raise t.StopRequested()
                 if t.script_overrun(video, script):

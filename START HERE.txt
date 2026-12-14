@@ -18,6 +18,11 @@ launcher to install Python 3.12 or install the 64-bit version yourself.
 Video tools and the frame classifier install automatically on your first run.
 Leave Advanced options alone to start. No device connection is needed.
 
+Network folder? Browse or paste a path like \\server\share or Z:\Videos.
+Use Check folder to test access without a model. If Windows denies access,
+open the share in File Explorer and sign in there, then check again.
+Keep the trainer on your PC. Training searches all subfolders.
+
 If no page appears, copy the private address from the launcher window.
 If no model appears, check the LM Studio server and click Retry.
 To interrupt analysis, use Stop & save and wait for the stopped message.

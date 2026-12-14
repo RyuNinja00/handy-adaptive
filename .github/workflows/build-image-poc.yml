@@ -45,3 +45,4 @@ jobs:
           $result = & $batch --check
           $result
           if ($result -notcontains 'Trainer startup check passed.') { throw 'Launcher check failed' }
+          python tests/network_folders.py (Join-Path $folder 'Handy Trainer')

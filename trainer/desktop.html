@@ -38,7 +38,7 @@ label,.small,summary,.ghost,footer{font-size:14px}
 .pad{margin-top:12px}
 .ok{color:var(--green)}
 .warning{color:var(--warn)}
-#feedback,#message,#path,#connection{overflow-wrap:anywhere}
+#folderResult,#feedback,#message,#path,#connection{overflow-wrap:anywhere}
 #message{font-weight:550}
 #status{padding:16px 20px;border-radius:12px;border:1px solid var(--line);background:var(--surface);margin-top:14px}
 progress{accent-color:var(--pink);width:100%;display:block;height:10px;margin:10px 0}
@@ -50,14 +50,16 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.19.2</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
 <section>
 <div class="block">
 <h2><span class="num">1</span>Choose a folder</h2>
-<div class="row pad"><input aria-label="Folder with videos and scripts" id="folder" spellcheck="false" placeholder="Paste a folder path or click Browse"><button id="browse">Browse…</button></div>
+<div class="row pad"><input aria-label="Folder with videos and scripts" id="folder" spellcheck="false" placeholder="Paste a folder path or click Browse"><button id="browse">Browse…</button><button id="checkFolder" disabled>Check folder</button></div>
+<p class="small" id="folderResult" role="status"></p>
+<p class="small">Local folders, mapped drives and network shares like <strong>\\server\share</strong> work here.</p>
 <p class="small">Use matching names like <strong>scene.mp4</strong> and <strong>scene.funscript</strong>. Subfolders are included.</p>
 </div>
 <div class="block">
@@ -97,7 +99,7 @@ const $ = id => document.getElementById(id);
 const token = location.hash.slice(1) || sessionStorage.getItem("trainer");
 if (token) sessionStorage.setItem("trainer", token);
 history.replaceState(null, "", "/trainer");
-let state={}, pending=false, preferred="", timer, probing=false;
+let state={}, pending=false, preferred="", timer, probing=false, checking=false;
 async function request(action, params={}) {
   let r;
   try {r=await fetch("/trainer",{method:"POST",headers:{"Content-Type":"application/json","X-Trainer":token||""},body:JSON.stringify({action,...params})});}
@@ -110,6 +112,7 @@ function warn(e){$("feedback").textContent=e.message||e}
 function render(){
   const busy=state.busy||pending, canRun=!!$("model").value&&!probing;
   for(const id of ["folder","browse","window","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
+  $("checkFolder").disabled=busy||checking||!$("folder").value.trim();
   $("train").disabled=busy||!canRun||!$("folder").value.trim();
   $("train").textContent=busy?"Please wait…":state.device?"Start training":"Install & train";
   $("retry").disabled=busy||probing;
@@ -173,12 +176,29 @@ async function run(action){
   }catch(e){warn(e)}finally{pending=false;render()}
 }
 for(const id of ["train","build","benchmark","repair","stop"])$(id).onclick=()=>run(id);
-for(const id of ["folder","window","model","recheck"])$(id).oninput=render;
+for(const id of ["window","model","recheck"])$(id).oninput=render;
+function folderNote(message,kind=""){
+  $("folderResult").textContent=message;
+  $("folderResult").className="small "+kind;
+}
+$("folder").oninput=()=>{folderNote("");render()};
+$("checkFolder").onclick=async()=>{
+  const folder=$("folder").value;
+  checking=true;render();folderNote("Checking folder access…");
+  try{
+    const r=await request("check-folder",{folder});
+    if($("folder").value===folder){
+      $("folder").value=r.folder;
+      folderNote("Folder accessible. Training will search this folder and its subfolders.","ok");
+    }
+  }catch(e){if($("folder").value===folder)folderNote(e.message,"warning")}
+  finally{checking=false;render()}
+};
 $("retry").onclick=connect;
 $("key").onkeydown=e=>{if(e.key==="Enter")connect()};
 $("browse").onclick=async()=>{
   warn("");$("browse").disabled=true;
-  try{const r=await request("browse");if(r.folder)$("folder").value=r.folder}
+  try{const r=await request("browse");if(r.folder){$("folder").value=r.folder;folderNote("")}}
   catch(e){warn(e)}finally{render()}
 };
 $("show").onclick=()=>request("show").catch(warn);

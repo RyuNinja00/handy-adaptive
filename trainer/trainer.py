@@ -1825,14 +1825,15 @@ def run_analyze(args, inputs, pairs=None, base=None):
     `pairs` is a list of (video, script) already worked out (guided mode, which searches every sub-folder); `base` is
     the folder they are shown relative to."""
     vids = []
-    for p in inputs:
-        if os.path.isdir(p):
-            vids += sorted(f for f in glob.glob(os.path.join(p, "*")) if f.lower().endswith(VIDEO_EXT))
-        else:
-            vids.append(p)
     if pairs is not None:
         vids = [v for v, _ in pairs]
         found = dict(pairs)
+    else:
+        for p in inputs:
+            if os.path.isdir(p):
+                vids += sorted(f for f in glob.glob(os.path.join(glob.escape(p), "*")) if f.lower().endswith(VIDEO_EXT))
+            else:
+                vids.append(p)
     done = 0
     with STOP:
         if STOP._tty or STOP._win:
@@ -1993,12 +1994,15 @@ def wizard(recheck=False, hybrid=False, device="cpu"):
     print("  different folder from the video. They need the SAME name, e.g. scene01.mp4 + scene01.funscript.")
     while True:
         folder = os.path.abspath(ask("  Folder", default_dir))
-        if not os.path.isdir(folder):
-            if folder == default_dir and ask(f"  {folder} doesn't exist. Create it? (y/n)", "y").lower().startswith("y"):
+        try:
+            folder = check_folder(normalize_folder(folder))
+        except ValueError as exc:
+            if (folder == default_dir and isinstance(exc.__cause__, FileNotFoundError)
+                    and ask(f"  {folder} doesn't exist. Create it? (y/n)", "y").lower().startswith("y")):
                 os.makedirs(folder)
                 print(f"  Created. Copy your videos + funscripts into it, then run this again.")
                 return
-            print("  That folder doesn't exist, try again.")
+            print(f"  {exc}")
             continue
         print("  Searching...", flush=True)
         pairs, unpaired, folders, unreadable = scan_pairs([folder])
@@ -2188,6 +2192,67 @@ def wizard(recheck=False, hybrid=False, device="cpu"):
 SKIP_DIRS = {"#recycle", "$recycle.bin", "lost+found", "system volume information"}
 
 
+def windows_folder(value):
+    """Accept Explorer paths and the forward slashes returned by Tk on Windows."""
+    import ntpath
+    path = value.strip().strip('"').replace("/", "\\")
+    if path.startswith("\\\\"):
+        # Keep the UNC prefix and make the share root explicit, even after '..'.
+        prefix = "\\\\"
+        if path[:8].lower() == "\\\\?\\unc\\":
+            prefix = path[:8]
+        elif path.startswith(("\\\\.\\", "\\\\?\\")):
+            if not re.match(r"^\\\\\?\\[a-zA-Z]:\\", path):
+                raise ValueError("Use a folder path such as Z:\\Videos or \\\\server\\share.")
+            return ntpath.normpath(path)
+        parts = [p for p in path[len(prefix):].split("\\") if p]
+        if len(parts) < 2 or any(p in (".", "..") for p in parts[:2]):
+            raise ValueError("Include both the server and share name, for example \\\\server\\share.")
+        path = prefix + "\\".join(parts[:2]) + "\\" + "\\".join(parts[2:])
+    elif not re.match(r"^[a-zA-Z]:\\", path):
+        raise ValueError("Use a full folder path such as Z:\\Videos or \\\\server\\share.")
+    return ntpath.normpath(path)
+
+
+def normalize_folder(value):
+    if os.name == "nt":
+        return windows_folder(value)
+    path = value.strip().strip('"')
+    if not os.path.isabs(path):
+        raise ValueError("Choose a folder or paste its full path.")
+    return os.path.normpath(path)
+
+
+def folder_error(path, exc):
+    code = getattr(exc, "winerror", None)
+    if isinstance(exc, PermissionError) or code in (5, 65, 86, 1219, 1326, 1909):
+        hint = ("Access denied. Open this folder in File Explorer with the same Windows account and sign in "
+                "if prompted. Check that you can list and read files." if code or os.name == "nt"
+                else "Access denied. Check folder read permissions.")
+    elif isinstance(exc, NotADirectoryError) or code == 267:
+        hint = "Select a folder instead of a file."
+    elif path.startswith("\\\\") or code in (53, 64, 67, 121, 1231, 2250):
+        hint = ("Windows could not open the network folder. Check the server and share names in File Explorer, "
+                "then check the network connection and sign in if prompted.")
+    elif os.name == "nt" and code in (2, 3, 15, 21):
+        hint = ("Windows cannot find the folder. For a mapped drive, run the trainer as the same user as "
+                "File Explorer or paste the full \\\\server\\share path.")
+    else:
+        hint = "Cannot read the folder. Check the path and permissions."
+    return f"{hint} {exc}"
+
+
+def check_folder(path):
+    # Windows may refuse metadata queries on the root of an accessible SMB share.
+    # Test the same directory listing used by os.walk. An empty listing is valid.
+    try:
+        with os.scandir(path) as entries:
+            next(entries, None)
+    except OSError as exc:
+        raise ValueError(folder_error(path, exc)) from exc
+    return path
+
+
 def script_key(filename):
     """'Scene 1.funscript' and 'Scene 1.mp4.funscript' both belong to the video 'Scene 1' (capitals ignored)."""
     name = os.path.splitext(filename)[0]
@@ -2196,7 +2261,7 @@ def script_key(filename):
     return unicodedata.normalize("NFC", name).casefold()     # macOS shares store accents in the other Unicode form
 
 
-def scan_pairs(roots):
+def scan_pairs(roots, cancelled=None, progress=None, strict_root=False):
     """Find every video under `roots` (all sub-folders) and its script, by the same name.
     A video's script is the one in the same folder, or in a parallel folder with the same name (Videos/Creator and
     Scripts/Creator), or the only one with that name anywhere. When that isn't clear, the video is left out rather
@@ -2204,7 +2269,14 @@ def scan_pairs(roots):
     Returns (pairs, unpaired, folders, unreadable); `unpaired` is a list of (video, why)."""
     videos, scripts, seen_dirs, seen_files, folders, unreadable = [], {}, set(), set(), 0, []
     for root in roots:
-        for dirpath, dirs, files in os.walk(root, followlinks=True, onerror=lambda e: unreadable.append(e.filename)):
+        def record_error(exc):
+            if strict_root and exc.filename == root:
+                raise ValueError(folder_error(root, exc)) from exc
+            unreadable.append(exc.filename)
+
+        for dirpath, dirs, files in os.walk(root, followlinks=True, onerror=record_error):
+            if cancelled and cancelled():
+                raise StopRequested()
             real = os.path.realpath(dirpath)
             if real in seen_dirs:               # a link back into a folder already searched
                 dirs[:] = []
@@ -2212,17 +2284,23 @@ def scan_pairs(roots):
             seen_dirs.add(real)
             folders += 1
             dirs[:] = sorted(d for d in dirs if not d.startswith((".", "@")) and d.lower() not in SKIP_DIRS)
-            for fn in sorted(files):
-                if fn.startswith("."):          # hidden files, and the ._name copies macOS leaves on network shares
+            if progress and (folders == 1 or folders % 25 == 0):
+                progress(f"Scanning folders ({folders} visited). Found {len(videos)} videos so far...")
+            for i, fn in enumerate(sorted(files)):
+                if cancelled and i % 100 == 0 and cancelled():
+                    raise StopRequested()
+                low = fn.lower()
+                if fn.startswith(".") or not low.endswith(VIDEO_EXT + (".funscript",)):
                     continue
                 path = os.path.join(dirpath, fn)
-                if os.path.realpath(path) in seen_files:
+                canonical = os.path.realpath(path)
+                if canonical in seen_files:
                     continue
-                low = fn.lower()
+                seen_files.add(canonical)
                 if low.endswith(VIDEO_EXT):
-                    seen_files.add(os.path.realpath(path)); videos.append(path)
-                elif low.endswith(".funscript"):
-                    seen_files.add(os.path.realpath(path)); scripts.setdefault(script_key(fn), []).append(path)
+                    videos.append(path)
+                else:
+                    scripts.setdefault(script_key(fn), []).append(path)
 
     def parts(path):
         return [unicodedata.normalize("NFC", x).casefold() for x in os.path.dirname(path).split(os.sep) if x]
@@ -2686,11 +2764,11 @@ TERMINATING = {"now": False}
 
 
 def auto_main(args):
-    roots = [os.path.abspath(r) for r in args.inputs]
-    for r in roots:
-        if not os.path.isdir(r):
-            print(f"! {r} is not a folder (is the share mounted?)", file=sys.stderr)
-            return 1
+    try:
+        roots = [check_folder(normalize_folder(os.path.abspath(r))) for r in args.inputs]
+    except ValueError as exc:
+        print(f"! {exc}", file=sys.stderr)
+        return 1
     if not shutil.which(ffmpeg_path()):
         print("! ffmpeg was not found", file=sys.stderr)
         return 1

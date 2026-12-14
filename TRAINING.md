@@ -11,6 +11,12 @@
 5. **Review labels** opens a new tab. Watch a few intervals, check correct labels, fix errors and click **Save**. Return to the trainer tab and click **Build library**. Use **Show in folder** to find the result.
 6. In Marinara, open **Handy Adaptive** settings, click **Import motion_library.json** and select that file. Choose **Exit** in the trainer when finished.
 
+### Network folders
+
+Keep the trainer on your PC. Select the network folder with **Browse**, or paste the full path, such as `\\server\share`, `//server/share` or `Z:\Videos`. A share root is supported. **Check folder** tests whether Windows can list the folder, even with LM Studio off. It does not open media or modify the share. Training also searches subfolders, so choose a smaller subfolder if you only want to analyze a few files.
+
+If the check fails, open the same path in File Explorer and sign in there. Run the trainer as the same Windows user. If a mapped drive is unavailable, paste the server and share name directly. Keep the share connected while training or reviewing.
+
 ### First run and troubleshooting
 
 - **Python missing** — Accept the offer to install Python 3.12 with WinGet, or install [64-bit Python 3.12](https://www.python.org/downloads/windows/) with pip and Tcl/Tk. Versions 3.10 through 3.13 are supported. Reopen Start Trainer after a manual install.

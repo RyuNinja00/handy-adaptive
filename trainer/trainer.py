@@ -2208,7 +2208,10 @@ def windows_folder(value):
         parts = [p for p in path[len(prefix):].split("\\") if p]
         if len(parts) < 2 or any(p in (".", "..") for p in parts[:2]):
             raise ValueError("Include both the server and share name, for example \\\\server\\share.")
-        path = prefix + "\\".join(parts[:2]) + "\\" + "\\".join(parts[2:])
+        # Normalize the suffix independently. Windows strips the root separator
+        # from extended UNC names if the entire path is passed to normpath.
+        suffix = ntpath.normpath("\\" + "\\".join(parts[2:]))
+        return prefix + "\\".join(parts[:2]) + suffix
     elif not re.match(r"^[a-zA-Z]:\\", path):
         raise ValueError("Use a full folder path such as Z:\\Videos or \\\\server\\share.")
     return ntpath.normpath(path)

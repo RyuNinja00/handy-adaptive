@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "trainer"))
@@ -59,10 +59,61 @@ class Hybrid(unittest.TestCase):
         self.assertEqual(ask("blowjob", "bj", "partial")["act"], "blowjob")
         self.assertEqual(ask("deepthroat", "bj", "partial")["act"], "unknown")
         self.assertEqual(ask("deepthroat", "bj", "near_base", ONE)["act"], "unknown")
-        self.assertEqual(ask("blowjob", "bj", ["near_base", "partial"])["act"], "unknown")
-        self.assertEqual(ask("deepthroat", "bj", "hidden")["act"], "unknown")
+        self.assertEqual(ask("blowjob", "bj", ["near_base", "partial"])["act"], "oral_unspecified")
+        self.assertEqual(ask("deepthroat", "bj", "hidden")["act"], "oral_unspecified")
         self.assertEqual(ask("deepthroat", "handjob", "near_base")["act"], "unknown")
         self.assertEqual(ask("deepthroat", "bj", "near_base", changed=True)["act"], "unknown")
+
+    def test_separate_contact_and_depth(self):
+        mixed = ["near_base", "hidden", "partial", "partial"]
+        result = ask("blowjob", "bj", mixed, ONE, changed=True)
+        self.assertEqual(result["act"], "oral_unspecified")
+        self.assertEqual(result["notes"], "")
+        self.assertEqual(result["hybrid"]["primary"], "blowjob")
+        for obs in (["other"]*4, ["partial", "near_base", "other", "hidden"]):
+            self.assertEqual(ask("blowjob", "bj", obs, ONE, changed=True)["act"], "unknown")
+        self.assertEqual(ask("blowjob", "bj", "hidden", ONE, changed=True)["act"], "unknown")
+
+    def test_recover_and_retry_only_unknowns(self):
+        original = dict(act="unknown", candidate="blowjob", confidence=0, contacts=["mouth"]*4,
+                        reason="focused view shows an action change", invalid=False, notes="",
+                        hybrid=dict(primary="blowjob", primary_confidence=.91, winner="bj",
+                                    observations=["near_base", "partial", "hidden", "partial"]))
+        self.assertEqual(t.preserve_contact(original)["act"], "oral_unspecified")
+        for override in [dict(invalid=True), dict(contacts=["mouth"]*3+["hand"]),
+                         dict(hybrid={**original["hybrid"], "winner":"handjob"}),
+                         dict(hybrid={**original["hybrid"], "primary_confidence":.4})]:
+            self.assertEqual(t.preserve_contact({**original, **override})["act"], "unknown")
+        with tempfile.TemporaryDirectory() as folder:
+            v = Path(folder)/"fixture.mp4"
+            v.touch()
+            path = Path(folder)/"fixture.analysis.json"
+            conflict = {**original, "hybrid":{**original["hybrid"], "observations":["other"]*4}}
+            windows = []
+            for i, answer in enumerate([original, conflict, conflict, original, original]):
+                row = dict(start=i*3, end=(i+1)*3, strokes=[[i*3000+t,p] for t,p in DEEP])
+                windows.append(t.label_window(row,answer,{"act":"doggy"} if i==3 else None))
+            windows[4].update(act="handjob", confidence=.93, vlm={"act":"handjob"})
+            data = dict(video=str(v), window=3, windows=windows, complete=True)
+            path.write_text(json.dumps(data))
+            self.assertEqual(t.review_list(folder, folder)[0]["recoverable"], 1)
+            with patch.object(t, "query_window", side_effect=AssertionError("unexpected model call")):
+                self.assertEqual(t.recover_saved(folder,"fixture"), 1)
+                self.assertEqual(t.recover_saved(folder,"fixture"), 0)
+            a = argparse.Namespace(cache=folder, model="test", vlm_url="local", frames=4, width=640, progress=Mock())
+            with patch.object(t,"query_window",side_effect=[dict(act="blowjob", confidence=.92, notes=""),
+                                                           t.StopRequested()]) as query:
+                with self.assertRaises(t.StopRequested):
+                    t.retry_unknowns(a,"fixture")
+                self.assertEqual([c.args[2] for c in query.call_args_list], [3,6])
+            with patch.object(t,"query_window",return_value=conflict) as query:
+                self.assertEqual(t.retry_unknowns(a,"fixture"), (0,1))
+                self.assertEqual(t.retry_unknowns(a,"fixture"), (0,0))
+                self.assertEqual(query.call_count,1)
+            after = json.loads(path.read_text())["windows"]
+            self.assertEqual([w["act"] for w in after],["oral_unspecified","blowjob","unknown","doggy","handjob"])
+            self.assertEqual(after[3:],windows[3:])
+            self.assertEqual(json.loads(Path(str(path)+".before-retry").read_text()), data)
 
     def test_clip_and_hold(self):
         clipped = t.motion_points([(0, 85), (1200, 4), (3600, 4), (4000, 85)], 1.5, 3)

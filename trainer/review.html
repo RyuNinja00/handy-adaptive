@@ -75,7 +75,7 @@
   <select id="videos" title="Video"></select>
   <span class="grow"></span>
   <span id="status"></span>
-  <button id="checkall" title="Mark every row as checked (use after watching the whole video)">✓ Check all</button>
+  <button id="checkall" title="Mark all known labels as checked after watching the whole video. Unknowns stay available for retry.">✓ Check all</button>
   <button id="save" class="primary" disabled>Save</button>
 </header>
 <main id="main">
@@ -101,6 +101,9 @@
       <label><input type="checkbox" id="hideidle" checked> Hide still parts</label>
       <span class="grow"></span>
       <span class="hint" id="counts"></span>
+    </div>
+    <div class="rowsbar"><label><input type="checkbox" id="unknownOnly"> Unknown only</label>
+      <details id="breakdown"><summary id="nUnknown"></summary><div id="reasons" class="hint"></div></details>
     </div>
     <div id="rows"></div>
     <p class="hint" style="margin-top:10px">✓ marks a row as checked: only checked rows are saved as your labels (editing a row checks it). Unchecked rows keep the vision model's label. Saving applies your labels to your training straight away, even if the video has been deleted.</p>
@@ -251,16 +254,27 @@ function actOptions(sel) {
 }
 function renderRows() {
   const box = $('#rows'), hideIdle = $('#hideidle').checked, attnFirst = $('#attnfirst').checked;
-  let order = rows.map((r, i) => i).filter((i) => !(hideIdle && rows[i].act === 'idle'));
+  const unresolved = rows.filter(r => r.act === 'unknown');
+  const reasons = new Map();
+  for (const r of unresolved) {
+    const reason = r.unknownReason || 'No recorded reason';
+    reasons.set(reason, (reasons.get(reason) || 0) + 1);
+  }
+  $('#nUnknown').textContent = unresolved.length + ' unknown rows · Why?';
+  $('#reasons').replaceChildren(...[...reasons].sort((a,b)=>b[1]-a[1]).map(([reason,n])=>{
+    const line=document.createElement('div'); line.textContent=n+' × '+reason; return line;
+  }));
+  let order = rows.map((r, i) => i).filter((i) => !(hideIdle && rows[i].act === 'idle') &&
+      (!$('#unknownOnly').checked || rows[i].act === 'unknown'));
   if (attnFirst) order.sort((a, b) => (rows[b].attention.length - rows[a].attention.length) || a - b);
   box.innerHTML = order.map((i) => {
     const r = rows[i], idle = r.act === 'idle';
-    const conf = r.source === 'manual' ? '<span class="badge grey">your label</span>' : r.source === 'vlm' ? `<span class="badge ${r.confidence < 0.6 ? 'warn' : 'grey'}">model ${Math.round(r.confidence * 100)}%</span>` : '';
+    const conf = r.source === 'manual' ? '<span class="badge grey">your label</span>' : r.act === 'oral_unspecified' ? '<span class="badge warn">Broad label</span>' : r.act === 'unknown' ? '' : r.source === 'vlm' ? `<span class="badge ${r.confidence < 0.6 ? 'warn' : 'grey'}">model ${Math.round(r.confidence * 100)}%</span>` : '';
     return `<div class="row ${idle ? 'idle' : ''}" data-i="${i}" style="--c:${actColor(r.act)}">
       <span class="time" data-seek="${i}" title="Jump here">${fmt(r.start)}–${fmt(r.end)}</span>
       ${idle ? '<span class="hint">still / no strokes</span>' : `<select data-act="${i}" title="Act">${actOptions(r.act)}</select>`}
       ${idle ? '<span></span>' : `<span class="tools"><label class="check ${r.checked ? 'on' : ''}" title="Checked: saved as your label"><input type="checkbox" data-check="${i}" ${r.checked ? 'checked' : ''} hidden>✓ ${r.checked ? 'checked' : 'check'}</label>
-        <button data-merge="${i}" title="Merge with the next row" ${i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
+        <button data-merge="${i}" title="Merge with the next row" ${!$('#unknownOnly').checked && i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
       <div class="meta">${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
       ${idle ? '' : `<input type="text" class="notes" data-notes="${i}" value="${esc(r.notes)}" placeholder="Notes: what's happening (helps the AI)">`}
     </div>`;
@@ -300,7 +314,8 @@ function merge(i) {
   markDirty(); renderRows(); drawTimeline();
 }
 function step(dir) {
-  const t = now(), vis = rows.map((r, i) => i).filter((i) => rows[i].act !== 'idle');
+  const t = now(), vis = rows.map((r, i) => i).filter((i) => rows[i].act !== 'idle' &&
+      (!$('#unknownOnly').checked || rows[i].act === 'unknown'));
   const cur = rows.findIndex((r) => t >= r.start && t < r.end);
   const target = dir > 0 ? vis.find((i) => i > cur) : [...vis].reverse().find((i) => i < cur);
   if (target !== undefined) seek(rows[target].start + 0.01);
@@ -350,7 +365,7 @@ async function save() {
   } catch (e) { $('#save').disabled = false; setStatus('Not saved: ' + e.message, 'dirty'); }
 }
 $('#save').onclick = save;
-$('#checkall').onclick = () => { rows.forEach((r) => { if (r.act !== 'idle') r.checked = true; }); markDirty(); renderRows(); drawTimeline(); };
+$('#checkall').onclick = () => { rows.forEach((r) => { if (r.act !== 'idle' && r.act !== 'unknown') r.checked = true; }); markDirty(); renderRows(); drawTimeline(); };
 $('#videos').addEventListener('change', async (e) => {
   if (dirty && !confirm('You have unsaved changes. Switch video anyway?')) { e.target.value = data.id; return; }
   await loadVideo(e.target.value);
@@ -358,6 +373,7 @@ $('#videos').addEventListener('change', async (e) => {
 window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('#play').onclick = togglePlay; $('#back').onclick = () => seek(now() - 2); $('#fwd').onclick = () => seek(now() + 2);
 $('#split').onclick = split; $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
+$('#unknownOnly').onchange = () => { $('#checkall').disabled = $('#unknownOnly').checked; renderRows(); };
 $('#attnfirst').onchange = renderRows; $('#hideidle').onchange = renderRows;
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }

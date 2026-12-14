@@ -174,6 +174,13 @@ def worker(job):
         return
     emit("Loading the frame classifier. This can take a minute...")
     t.load_specialist(args)
+    if job["action"] == "retry-unknown":
+        args.progress = VideoProgress(1, 1, job["sid"])
+        fixed, attempted = t.retry_unknowns(args, job["sid"])
+        emit(f"Recovered {fixed} of {attempted} retried intervals. Reopen Review labels to see the results."
+             if attempted else "No new unknowns to retry with these settings. Review the remaining intervals.",
+             100, "done")
+        return
     pairs = job["pairs"]
     for i, (video, script) in enumerate(pairs):
         if t.STOP.check():
@@ -276,7 +283,12 @@ class Desktop:
                 if os.name == "nt" and OUT.is_file():
                     subprocess.Popen(["explorer.exe", "/select,", str(OUT)])
                 return dict(path=str(OUT))
-            if action not in ("train", "benchmark", "build", "repair"):
+            if action == "recover":
+                count = t.recover_saved(str(CACHE), str(obj.get("sid", "")))
+                self.update(f"Recovered {count} intervals as oral_unspecified from saved evidence. Reopen Review labels.",
+                            100, "done")
+                return {}
+            if action not in ("train", "benchmark", "build", "repair", "retry-unknown"):
                 raise ValueError("Unknown operation.")
             window = int(obj.get("window", 3))
             if window not in (3, 5, 10):
@@ -287,6 +299,10 @@ class Desktop:
             job = dict(action=action, window=window, fast=obj.get("fast") is True,
                        recheck=bool(obj.get("recheck")), key=key, folder=folder,
                        model=str(obj.get("model", "")), device=self.device or "cpu", stop=str(self.stop))
+            if action == "retry-unknown":
+                job["sid"] = str(obj.get("sid", ""))
+                if job["sid"] not in t.analysis_files(str(CACHE)):
+                    raise ValueError("Choose a saved video first.")
             if action == "repair":
                 job["device"] = "cuda" if obj.get("device") == "cuda" else "cpu"
             if action != "build" and (not self.device or action == "repair") and obj.get("install") is not True:
@@ -388,7 +404,7 @@ class Desktop:
             raise t.StopRequested()
         if action == "benchmark":
             job["report"] = str(HOME / time.strftime("comparison-%Y%m%d-%H%M%S.json"))
-        else:
+        elif action != "retry-unknown":
             self.update(f"Checking video lengths for {len(todo)} pairs...")
             job["pairs"] = []
             for i, (video, script) in enumerate(todo, 1):
@@ -412,6 +428,8 @@ class Desktop:
         self.launch(job)
         if self.stop.exists():
             raise t.StopRequested()
+        if action == "retry-unknown":
+            return
         if action == "benchmark":
             results = json.loads(Path(job["report"]).read_text(encoding="utf-8"))
             return self.update(f"Checked {results['windows']} samples. Accuracy changed from "

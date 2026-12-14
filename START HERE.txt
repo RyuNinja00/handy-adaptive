@@ -31,6 +31,10 @@ Progress is per video. An estimate appears after three new intervals.
 For a quicker first pass, try Fast classifier under Advanced options.
 It skips mirrored copies of frames and may change scores.
 
+Many unknowns? Save and close the review tab. Under Review and export,
+open Fix unknown labels and choose the video. Try Recover saved labels
+first. Retry remaining unknowns uses new frames. Reopen Review labels.
+
 Upgrading from a previous trainer? Keep the old installation as a backup.
 To reuse checked labels, copy the old handy_cache folder beside Start Trainer
 before opening it. Select Recheck to revisit older predictions. Checked

@@ -50,7 +50,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.19.3</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.19.4</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
@@ -94,6 +94,13 @@ details select{flex-basis:200px}
 <div class="spread"><h2><span class="num">4</span>Review and export</h2>
 <div class="row"><button id="review" disabled>Review labels</button><button id="build" disabled>Build library</button></div></div>
 <p class="small pad">Save corrections in the review tab, then return here. Build uses all saved training in this installation.</p>
+<details class="pad" id="resolve" hidden><summary>Fix unknown labels</summary>
+<p class="small pad">Save and close any open review tab first. Choose one saved video. Both steps keep accepted labels and your edits.</p>
+<div class="row pad"><select id="savedVideo" aria-label="Saved video"></select><button id="listVideos">Refresh list</button></div>
+<p class="small" id="eligible"></p>
+<div class="row pad"><button id="recover">Recover saved labels</button><button id="retryUnknown">Retry remaining unknowns</button></div>
+<p class="small pad">Recover uses saved evidence only. Mixed or hidden depth stays separate as oral_unspecified. Retry reads new frames from the original video and uses the selected model. The first attempt saves a backup.</p>
+</details>
 <div id="result" hidden><p class="pad small" id="path"></p><button class="pad" id="show">Show in folder</button></div>
 </section>
 <footer>Frames go to LM Studio on this computer (port 1234). The trainer remembers your folder, model and interval locally.</footer>
@@ -130,6 +137,14 @@ function render(){
   $("benchmark").disabled=busy||!state.cache||!canRun;
   $("build").disabled=$("review").disabled=busy||!state.cache;
   $("existing").hidden=!state.cache;
+  $("resolve").hidden=!state.cache;
+  $("listVideos").disabled=$("savedVideo").disabled=busy||listing;
+  const entry=choices.find(x=>x.id===$("savedVideo").value);
+  $("recover").disabled=busy||listing||!entry?.recoverable;
+  $("retryUnknown").disabled=busy||listing||!entry?.video||!canRun||!state.device;
+  $("eligible").textContent=listing?"Reading saved work…":entry?
+    entry.recoverable+" recoverable without a model run"+(!entry.video?" · Reconnect the video to retry":""):
+    "No videos with unchecked unknown intervals found.";
   $("mode").textContent=(state.device||"cpu").toUpperCase()+($("fast").checked?" fast classifier · ":" classifier · ")+$("window").value+"-second intervals · "+($("recheck").checked?"Recheck selected folder":"Skip finished pairs and resume partial work");
   $("setup").hidden=!!state.device;
   $("status").hidden=!state.message;
@@ -170,7 +185,24 @@ async function connect(){
     $("retry").textContent=r.error?"Retry":"Refresh";
   }catch(e){warn(e)}finally{probing=false;render()}
 }
-let refreshID=0, offline=false;
+let refreshID=0, offline=false, listing=false, choices=[];
+async function listVideos(){
+  if(listing||state.busy)return;
+  const sel=$("savedVideo"),prev=sel.value;
+  listing=true;render();
+  try{
+    const response=await fetch("/api/videos");
+    if(!response.ok)throw Error("Could not load saved videos.");
+    choices=(await response.json()).filter(v=>v.unknown);
+    sel.replaceChildren(...choices.map(v=>new Option(v.name+" · "+v.unknown+" unknown",v.id)));
+    if(choices.some(v=>v.id===prev))sel.value=prev;
+  }catch(e){warn(e)}finally{listing=false;render()}
+}
+$("resolve").ontoggle=()=>{if($("resolve").open)listVideos()};
+$("listVideos").onclick=listVideos;
+$("savedVideo").onchange=render;
+$("recover").onclick=()=>run("recover");
+$("retryUnknown").onclick=()=>run("retry-unknown");
 async function refresh(first=false){
   const id=++refreshID;
   clearTimeout(timer);
@@ -185,7 +217,9 @@ async function refresh(first=false){
       $("window").value=String(s.prefs.window||3);
     }
     if(first||s.device!==state.device)$("device").value=s.device||"cpu";
+    const finished=state.busy&&!s.busy;
     state=s;render();
+    if(finished&&$("resolve").open)listVideos();
     if(state.busy)timer=setTimeout(()=>refresh(),800);
     if(first)connect();
   }catch(e){
@@ -202,9 +236,10 @@ async function run(action){
   if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
   pending=true;warn("");render();
   try{
-    await request(action,{install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
+    await request(action,{sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
        window:$("window").value,fast:$("fast").checked,recheck:$("recheck").checked,device:$("device").value});
     await refresh();
+    if(action==="recover")await listVideos();
     if(action!=="stop")$("status").scrollIntoView({block:"nearest"});
   }catch(e){warn(e)}finally{pending=false;render()}
 }

@@ -91,7 +91,9 @@ def prompt(oral, n):
     if oral:
         task = ("Classify visible oral depth at each sampled instant. Use near_base only when the mouth "
                 "visibly reaches the shaft base. Use partial when a clear length remains visible between "
-                "the lips and base. Use hidden if the base or contact is obscured, other for a different action. "
+                "the lips and base. Use hidden for occlusion, a cutaway, poor framing or uncertain contact. "
+                "Use other ONLY if another activity is clearly visible. Depth changes are expected. "
+                "Set changed=true only when a different activity is visible. "
                 "A hand, foreshortening or close crop is insufficient evidence. Judge each image independently.")
     else:
         task = ("Classify posture RELATIVE TO THE PARTNER, ignoring camera angle and gaze. "

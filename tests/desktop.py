@@ -87,10 +87,25 @@ def check_page(package, videos, url):
         with p.context.expect_page() as popup:
             p.click("#review")
         tab = popup.value
+        tab.wait_for_selector("#nUnknown")
+        assert "2 unknown" in tab.inner_text("#nUnknown")
+        tab.check("#unknownOnly")
+        assert tab.is_disabled("#checkall")
+        assert not tab.locator("#rows").get_by_text("model 0%", exact=True).count()
         tab.select_option("select[data-act='0']", "doggy")
         tab.click("#save")
         tab.wait_for_function("document.querySelector('#status').textContent.includes('Saved')")
         tab.close()
+        p.click("#resolve summary")
+        p.wait_for_function("document.querySelector('#savedVideo').value==='fixture'")
+        assert "1 unknown" in p.inner_text("#savedVideo")
+        assert p.is_disabled("#recover")
+        if not REAL:
+            p.click("#retryUnknown")
+            p.wait_for_function("['done','error'].includes(state.state) && !state.busy && !pending")
+            assert "of 1 retried" in p.inner_text("#message"), p.inner_text("#message")
+            now = json.loads((package/"handy_cache"/"fixture.analysis.json").read_text())
+            assert now["windows"][0]["act"] == "doggy" and "retry_key" in now["windows"][1]
         p.reload()
         p.wait_for_selector("#auth:visible")
         assert p.input_value("#folder") == str(videos)

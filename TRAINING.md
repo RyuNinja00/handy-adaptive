@@ -20,6 +20,16 @@ The bar measures the **current video**. The queue counter changes when a file fi
 - **Analysis interval** of five seconds reduces the number of model requests for long scenes. Keep three seconds if short changes matter.
 - **Resuming** works best with the same mode, interval, device, model and source files. The default accepts matching predictions from v0.19.2. Changing Fast classifier gives new predictions a different cache key. Finished files stay skipped unless you select Recheck. Stop and wait for confirmation before replacing trainer files.
 
+### Fix unknown labels in a saved video
+
+Save edits and close the review tab. In **Review and export → Fix unknown labels**, choose the saved video.
+
+1. **Recover saved labels** uses only the original analysis. The count shows how many intervals qualify. A disabled button means none qualify. The new **oral_unspecified** label keeps mixed or hidden depth separate from both **blowjob** and **deepthroat** in the library. This needs clear primary contact evidence. Contradictory contact, a different activity in focused frames, malformed replies and changes without evidence of mixed depth stay unresolved.
+2. **Retry remaining unknowns** uses new sample times and a shorter prompt with the selected LM Studio model. It keeps the original interval boundaries. Only unresolved automatic predictions are eligible. No neighboring labels are copied. An unchanged valid retry is skipped on subsequent attempts. Failed reads and malformed replies can be retried. Stop and resume using the same button.
+3. Reopen **Review labels**. Expand **Why?** for a count by reason or use **Unknown only**. The “unsure” total also includes low-confidence labels. Rows can group adjacent intervals. Check a few recovered labels and correct them before building.
+
+The first recovery or retry preserves the original analysis as `handy_cache/<name>.analysis.json.before-retry`. The backup stays local. It is excluded from library builds. A new retry may still take time when many intervals are unknown.
+
 ### Network folders
 
 Keep the trainer on your PC. Select the network folder with **Browse**, or paste the full path, such as `\\server\share`, `//server/share` or `Z:\Videos`. A share root is supported. **Check folder** tests whether Windows can list the folder, even with LM Studio off. It does not open media or modify the share. Training also searches subfolders, so choose a smaller subfolder if you only want to analyze a few files.

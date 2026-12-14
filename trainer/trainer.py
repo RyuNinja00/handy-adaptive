@@ -554,7 +554,8 @@ def vlm_query(args, frames, start, end, feat, labels):
     acts = getattr(args, "acts", None) or {n: {"description": BUILTIN_ACTS.get(n, "")} for n in labels}
     prompt = (
         f"Ordered frames from {start:g}s to {end:g}s. " + frame_prompt(len(frames)) +
-        "Then choose the act driving the motion. If the action changes, set changed=true. "
+        "Then choose the act driving the motion. Set changed=true only for a switch to another activity. "
+        "Normal movement, a change in depth, a different camera angle or an obscured frame is not a switch. "
         "Use unknown for insufficient evidence, other for a clear non-match. "
         "Prefer a specific position only if relative posture and facing direction are visible. "
         "Side-lying, prone, seated and standing take precedence over general front/rear positions. "
@@ -566,6 +567,13 @@ def vlm_query(args, frames, start, end, feat, labels):
         '"movement": "brief visual evidence", "correspondence": "brief timing match"}. '
         "Give confidence between 0 and 1."
     )
+    if getattr(args, "retry_unknown", False):
+        prompt = frame_prompt(len(frames)) + act_menu(acts, {}) + "\n" + (
+            "Choose the main act, unknown if unclear. Use changed=true only for a switch to a different activity. "
+            "Judge only these images. A change in camera, speed, depth or phase of the same action is not "
+            "a switch. For contacts use only these exact strings: " + ", ".join(sorted(CONTACT_SET)) +
+            '. Use a JSON boolean for changed and a number from 0 to 1 for confidence. '
+            'Return just {"contacts": [...], "changed": false, "act": "exact label", "confidence": 0.0}.')
     return parse_vlm(visual_request(args, prompt, frames), labels, len(frames))
 
 
@@ -697,7 +705,7 @@ def read_contacts(d, n):
 
 def abstain(vlm, reason, invalid=False):
     # Keep the candidate for review, never feed disputed notes into the library.
-    return {**vlm, "candidate": vlm.get("act", "unknown"), "act": "unknown", "confidence": 0.0,
+    return {**vlm, "candidate": vlm.get("act", "unknown"), "candidate_confidence": vlm.get("confidence"), "act": "unknown", "confidence": 0.0,
             "reason": reason, "invalid": invalid, "notes": "", "position": ""}
 
 
@@ -829,6 +837,10 @@ def refine(args, video, s, e, frames, width, vlm, scores):
             depth = hybrid.depth_samples(args.motion_points, s, e, n)
             trace["depth"] = depth
             times = depth["times"]
+            if getattr(args, "retry_unknown", False) and times:
+                # Preserve event spacing, move the sample slightly away from peak occlusion.
+                shift = .08 if times[-1] + .08 < e else (-.08 if times[0] - .08 > s else 0)
+                times = [round(t + shift, 3) for t in times]
         else:
             times = [round(s + (e - s) * (i + (.25 if i % 2 == 0 else .75)) / n, 3) for i in range(n)]
         stage(args, "Reading verification frames")
@@ -846,10 +858,10 @@ def refine(args, video, s, e, frames, width, vlm, scores):
             return abstain(vlm, "invalid focused observations", True)
         trace["observations"] = obs
         if d["changed"]:
-            return abstain(vlm, "focused view shows an action change")
+            return preserve_contact(abstain(vlm, "focused view shows an action change"))
         act, why = hybrid.decide(primary, summary, obs, depth)
     if act == "unknown" and why:
-        return abstain(vlm, why)
+        return preserve_contact(abstain(vlm, why))
     if act != primary:
         # A corrected label must never export a description of a different action.
         vlm.update(act=act, notes="", position="", who_moves="", confidence=min(vlm["confidence"], .75))
@@ -858,11 +870,47 @@ def refine(args, video, s, e, frames, width, vlm, scores):
     return vlm
 
 
+def preserve_contact(answer):
+    """Depth uncertainty can leave the contact clear. Never infer a specific depth here."""
+    if not answer or answer.get("act") != "unknown" or answer.get("invalid"):
+        return answer
+    trace = answer.get("hybrid") or {}
+    obs = trace.get("observations") or []
+    contacts = answer.get("contacts") or []
+    if (trace.get("primary") not in {"blowjob", "deepthroat"} or
+            trace.get("primary_confidence", 0) < .7 or len(contacts) < 3 or
+            not supports(contacts, "mouth") or
+            len(obs) < 2 or not set(obs) <= {"partial", "near_base", "hidden"}):
+        return answer
+    visible = obs.count("partial") + obs.count("near_base")
+    mixed = "partial" in obs and "near_base" in obs
+    # A reported change is explainable only when we actually see both depths.
+    if answer.get("reason") not in {"isolated or mixed depth evidence, split or check this interval",
+                                    "oral depth obscured or disagrees with initial label",
+                                    "focused view shows an action change"}:
+        return answer
+    if answer.get("reason") == "focused view shows an action change" and not mixed:
+        return answer
+    if trace.get("winner") != "bj":
+        if trace.get("winner") or visible < 2 or set(contacts) != {"mouth"} or not mixed:
+            return answer
+    if not mixed and visible:
+        return answer
+    trace = {**trace, "review": "Oral contact supported • depth unresolved",
+             "depth_reason": answer.get("reason")}
+    return {**answer, "act": "oral_unspecified", "confidence": .6, "hybrid": trace,
+            "reason": "", "notes": "", "position": "", "who_moves": ""}
+
+
 def evidence_text(w):
     trace = (w.get("vlm") or {}).get("hybrid")
     if not trace or w.get("source") == "manual":
         return ""
-    parts = ["First pass " + trace["primary"], "specialist " + (trace["winner"] or "uncertain")]
+    answer = w["vlm"]
+    parts = ["First pass " + (answer.get("candidate") or trace["primary"]),
+             "specialist " + (trace["winner"] or "uncertain")]
+    if answer.get("contacts"):
+        parts.append("contacts " + ", ".join(answer["contacts"]))
     depth = trace.get("depth")
     if depth:
         parts.append(f"{depth['excursions']} low excursion(s)" + (" + low hold" if depth["hold"] else ""))
@@ -879,7 +927,10 @@ def query_window(args, video, s, e, feat, labels):
     level = getattr(args, "vlm_level", 0)
     while level < len(ladder):
         n, width = ladder[level]
-        times = [s + (e - s) * (i + 0.5) / n for i in range(n)]
+        # Retry away from both the original midpoints and verification offsets.
+        retry = getattr(args, "retry_unknown", False)
+        times = [s + (e - s) * (i + ((.75 if i % 2 == 0 else .25) if retry else .5)) / n
+                 for i in range(n)]
         stage(args, "Reading frames")
         frames = [fr for fr in grab_many(video, times, width) if fr]
         if STOP.check():
@@ -1028,6 +1079,8 @@ def relabel(a, rows):
             if prev and (s != ow["start"] or e != ow["end"]):
                 # Keep this provisional prediction for display but recheck new boundaries.
                 prev = {**prev, "vision_key": None}
+            if s == ow["start"] and e == ow["end"] and not row:
+                w.update({k: ow[k] for k in ("retry_key", "retry_reason") if k in ow})
             out.append(label_window(w, prev, row))
         else:
             out.append({**w, "act": ow.get("act", "unknown"), "confidence": ow.get("confidence", 0.0),
@@ -1060,6 +1113,88 @@ def vision_key(args, video):
     if getattr(args, "specialist", None):
         data.extend(["hybrid-v1", args.specialist.version])
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20]
+
+
+def retryable(w):
+    return w.get("act") == "unknown" and w.get("source") in ("vlm", "none")
+
+
+def backup_analysis(path, data):
+    backup = path + ".before-retry"
+    if not os.path.isfile(backup):
+        write_json(backup, data, separators=(",", ":"))
+
+
+def recover_saved(cache, sid):
+    """Re-evaluate previously stored evidence locally, without reading the video or running a model."""
+    path = analysis_files(cache).get(sid)
+    if not path:
+        raise ValueError("Choose a saved video first.")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    recovered = 0
+    for w in data["windows"]:
+        if not retryable(w):
+            continue
+        answer = preserve_contact(w.get("vlm"))
+        if answer and answer["act"] == "oral_unspecified" and answer is not w.get("vlm"):
+            if not recovered:
+                backup_analysis(path, data)
+            label_window(w, answer, None)
+            recovered += 1
+    if recovered:
+        write_json(path, data, separators=(",", ":"))
+        write_review(argparse.Namespace(cache=cache), sid, data["windows"])
+    return recovered
+
+
+def retry_unknowns(args, sid):
+    """Update only the selected file's unresolved intervals, preserving its exact saved boundaries."""
+    path = analysis_files(args.cache).get(sid)
+    if not path:
+        raise ValueError("Choose a saved video first.")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    video = data.get("video")
+    if not video or not os.path.isfile(video):
+        raise ValueError("Reconnect the original video folder and try again.")
+    windows = data["windows"]
+    args.window = data["window"]
+    args.acts, _ = load_acts(args.cache)
+    args.hints = learned_hints(args.cache)
+    resume_key = vision_key(args, video)
+    args.hints = {}
+    args.retry_unknown = True
+    key = "retry1-" + vision_key(args, video)
+    pending = [w for w in windows if retryable(w) and w.get("retry_key") != key]
+    resolved = 0
+    if not pending:
+        return 0, 0
+    ext = stored_ext(data)
+    if len(ext) < 2:
+        raise ValueError("Missing saved script points. Use Recheck with the original script.")
+    backup_analysis(path, data)
+    try:
+        for i, w in enumerate(pending, 1):
+            if STOP.check():
+                raise StopRequested()
+            s, e = w["start"], w["end"]
+            args.progress.begin(i, len(pending), s, e, windows[-1]["end"])
+            args.motion_points = motion_points(ext, s, e)
+            answer = query_window(args, video, s, e, w.get("features"), list(args.acts))
+            if answer and not answer.get("invalid"):
+                w["retry_key"] = key
+                if answer["act"] not in IGNORE_DEFAULT and answer["confidence"] >= .6:
+                    answer.update(vision_key=resume_key, retry_model=args.model)
+                    label_window(w, answer, None)
+                    resolved += 1
+                else:
+                    w["retry_reason"] = answer.get("reason") or "no confirmed label"
+            write_json(path, data, separators=(",", ":"))
+            args.progress.complete(True)
+    finally:
+        write_review(args, sid, windows)
+    return resolved, len(pending)
 
 
 def analyze(args, video, script):
@@ -1098,7 +1233,8 @@ def analyze(args, video, script):
         manual = [w for w in old.get("windows", []) if w.get("source") == "manual"] or None
     if manual:
         print(f"  using your labels from {labels_path or cache_path}")
-        new = add_acts(args.cache, [r["act"] for r in manual], os.path.basename(labels_path or cache_path))
+        new = add_acts(args.cache, [r["act"] for r in manual if r["act"] != "oral_unspecified"],
+                       os.path.basename(labels_path or cache_path))
         if new:
             print(f"  new act(s) from your labels: {', '.join(new)} (the trainer will ask you to describe them)")
             args.acts, _ = load_acts(args.cache)
@@ -1491,6 +1627,8 @@ def build(args):
         entry["notes"] = notes[:5]
         observed = summarize_notes(args, act, notes, entry["motion"]) or (notes[0] if notes else "")
         definition = (acts.get(act) or {}).get("description", "").strip()
+        if act == "oral_unspecified" and not definition:
+            definition = "Oral contact with mixed or unresolved depth."
         entry["definition"] = definition
         # the chat AI reads this: your definition first, so it knows when to use the act
         entry["description"] = (definition + (" Seen in training: " + observed if observed else "")).strip() if definition else observed
@@ -1579,6 +1717,10 @@ def attention(seg, norms, acts):
         answer = seg.get("vlm") or {}
         if answer.get("reason"):
             why.append(f"{answer.get('candidate', 'unknown')}: {answer['reason']}")
+    if seg.get("source") != "manual" and act == "unknown" and seg.get("retry_reason"):
+        why.append("Retry • " + seg["retry_reason"])
+    if seg.get("source") != "manual" and (seg.get("vlm") or {}).get("retry_model"):
+        why.append("Recovered on retry")
     if seg.get("source") in (None, "none") or act == "unknown":
         why.append("not labelled")
     n = norms.get(act)
@@ -1639,16 +1781,35 @@ def review_segments(windows, longest=30.0):
     return [merge_windows(ws, ignore=set())[0] for _, ws in groups]
 
 
+def unknown_reason(w):
+    if w.get("act") != "unknown":
+        return ""
+    if w.get("source") == "manual":
+        return "Manually marked unknown"
+    answer = w.get("vlm") or {}
+    reason = answer.get("reason", "")
+    if not answer:
+        return "Missing prediction or failed frame read"
+    if reason.startswith("specialist suggests"):
+        return "Classifier and vision model disagree"
+    if reason.startswith("posture suggests"):
+        return "Posture readings disagree"
+    return reason or "No recorded reason"
+
+
 def review_data(cache, training_dir, root, sid):
     path = analysis_files(cache).get(sid)
     with open(path, encoding="utf-8") as f:
         a = json.load(f)
     acts, _ = load_acts(cache)
     norms = act_norms(cache)
+    if any(w.get("act") == "oral_unspecified" for w in a["windows"]):
+        acts.setdefault("oral_unspecified", {"description": "Oral contact with mixed or unresolved depth.", "builtin": True})
     segs = []
     for g in review_segments(a["windows"]):
         segs.append({"start": g["start"], "end": g["end"], "act": g["act"], "confidence": round(g.get("confidence", 0), 2),
                      "source": g.get("source"), "notes": g.get("notes", ""), "position": g.get("position", ""),
+                     "unknownReason": unknown_reason(g),
                      "motion": describe(g.get("features")), "evidence": evidence_text(g), "attention": attention(g, norms, acts)})
     video = find_video(a, training_dir)
     return {"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(video),
@@ -1671,6 +1832,9 @@ def review_list(cache, training_dir):
         out.append({"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(find_video(a, training_dir)),
                     "reviewed": a.get("reviewed"), "complete": a.get("complete", True),
                     "minutes": round((a["windows"][-1]["end"] - a["windows"][0]["start"]) / 60, 1) if a["windows"] else 0,
+                    "unknown": sum(retryable(w) for w in a["windows"]),
+                    "recoverable": sum(retryable(w) and preserve_contact(w.get("vlm")) is not w.get("vlm")
+                                       for w in a["windows"]),
                     "unsure": sum(1 for g in segs if g.get("source") == "vlm" and g.get("confidence", 1) < 0.6)})
     # videos still in the training folder and not reviewed come first
     return sorted(out, key=lambda v: (not v["video"], bool(v["reviewed"]), v["name"].lower()))
@@ -1687,7 +1851,7 @@ def save_review(cache, sid, rows):
         start, end = float(r["start"]), float(r["end"])
         if end - start >= 0.3:
             clean.append({"start": round(start, 2), "end": round(end, 2), "act": act, "notes": str(r.get("notes", ""))[:600], "position": ""})
-    new = add_acts(cache, [r["act"] for r in clean], "review page")
+    new = add_acts(cache, [r["act"] for r in clean if r["act"] != "oral_unspecified"], "review page")
     write_labels_csv(os.path.join(cache, sid + ".labels.csv"), clean)
     with open(path, encoding="utf-8") as f:
         a = json.load(f)

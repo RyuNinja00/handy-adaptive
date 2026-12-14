@@ -95,6 +95,11 @@ def check_page(package, videos, url):
         tab.select_option("select[data-act='0']", "doggy")
         tab.click("#save")
         tab.wait_for_function("document.querySelector('#status').textContent.includes('Saved')")
+        assert "1 example" in tab.inner_text("#learned")
+        if not REAL:
+            tab.check("#teach")
+            tab.wait_for_selector("button[data-use='1']")
+            assert "Use doggy" in tab.inner_text("button[data-use='1']")
         tab.close()
         p.click("#resolve summary")
         p.wait_for_function("document.querySelector('#savedVideo').value==='fixture'")
@@ -109,6 +114,30 @@ def check_page(package, videos, url):
         p.reload()
         p.wait_for_selector("#auth:visible")
         assert p.input_value("#folder") == str(videos)
+        if not REAL:
+            # Simulate an earlier installation on disk. Backfill works without LM Studio auth.
+            file = package/"handy_cache"/"fixture.analysis.json"
+            old = json.loads(file.read_text())
+            old.pop("visual_id")
+            file.write_text(json.dumps(old))
+            import sqlite3
+            with sqlite3.connect(package/"handy_cache"/"visual.sqlite3") as con:
+                con.execute("DELETE FROM features")
+            con.close()
+            with p.context.expect_page() as popup:
+                p.click("#review")
+            tab = popup.value
+            tab.wait_for_selector("select[data-act='0']")
+            tab.fill("input[data-notes='0']", "checked")
+            tab.click("#save")
+            tab.wait_for_function("document.querySelector('#status').textContent.includes('Saved')")
+            tab.close()
+            old = json.loads(file.read_text())
+            p.reload()
+            p.wait_for_selector("#auth:visible")
+            p.click("#learn")
+            p.wait_for_function("!state.busy && !pending && state.message.includes('Learned from 1')")
+            assert json.loads(file.read_text()) == old
         p.click("#build")
         p.wait_for_function("state.state==='built' && !state.busy")
         p.wait_for_selector("#path:visible")
@@ -139,8 +168,10 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(("127
     else:
         (package/"trainer"/"specialist.py").write_text("""
 FILES = {}
+VERSION = "fixture"
 class Classifier:
     version = "fixture-cpu"
+    descriptor = 12345678
     def __init__(self,device): pass
     def score(self, frames):
         return [{"bj":0.01,"not_sex":0.99} for frame in frames]

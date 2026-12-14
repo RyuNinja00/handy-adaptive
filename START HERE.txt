@@ -31,6 +31,12 @@ Progress is per video. An estimate appears after three new intervals.
 For a quicker first pass, try Fast classifier under Advanced options.
 It skips mirrored copies of frames and may change scores.
 
+Visual learning is automatic. In Review labels, choose Best to teach first,
+check or correct rows you have watched, then click Save. Look under Visual
+learning on the trainer page to see how many examples are ready. Keep
+the original videos accessible for older labels. Click Learn saved labels
+to process those now, or let the next training run pick them up.
+
 Many unknowns? Save and close the review tab. Under Review and export,
 open Fix unknown labels and choose the video. Try Recover saved labels
 first. Retry remaining unknowns uses new frames. Reopen Review labels.

@@ -93,11 +93,13 @@
     </div>
     <div class="legend" id="legend"></div>
     <div id="actinfo"></div>
+    <p class="hint" id="learned"></p>
     <p class="hint"><kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> 2 s (<kbd>Shift</kbd> 10 s) · <kbd>J</kbd>/<kbd>K</kbd> next/previous row · <kbd>S</kbd> split here · <kbd>Ctrl</kbd>+<kbd>S</kbd> save</p>
   </section>
   <section class="card">
     <div class="rowsbar">
       <label><input type="checkbox" id="attnfirst"> Needs a look first</label>
+      <label title="Prioritize disagreements, uncertainty and unfamiliar scenes across the video"><input type="checkbox" id="teach"> Best to teach first</label>
       <label><input type="checkbox" id="hideidle" checked> Hide still parts</label>
       <span class="grow"></span>
       <span class="hint" id="counts"></span>
@@ -252,7 +254,19 @@ function actOptions(sel) {
     + (sel === 'unknown' ? '<option value="unknown" selected>unknown</option>' : '')
     + '<option value="__new">＋ New act…</option>';
 }
+function teachingScore(r) {
+  if(r.checked || r.act==='idle')return -1;
+  const p=r.personal;
+  if(p?.label && p.label!==r.act)return 6;
+  if(p?.novel)return 5;
+  if(r.act==='unknown')return 4;
+  if(p && !p.label && p.margin<.025)return 3;
+  return r.attention.length?2:1;
+}
 function renderRows() {
+  const info=data.learning;
+  $('#learned').textContent=info?"Visual memory · "+info.examples+" example"+(info.examples===1?"":"s")+" from "+info.videos+" video"+(info.videos===1?"":"s")+". "+
+    (info.missing?info.missing+" need frames. Use Learn saved labels on the trainer page.":"Review a suggestion before using it. Only checked rows teach the model."):"";
   const box = $('#rows'), hideIdle = $('#hideidle').checked, attnFirst = $('#attnfirst').checked;
   const unresolved = rows.filter(r => r.act === 'unknown');
   const reasons = new Map();
@@ -267,15 +281,30 @@ function renderRows() {
   let order = rows.map((r, i) => i).filter((i) => !(hideIdle && rows[i].act === 'idle') &&
       (!$('#unknownOnly').checked || rows[i].act === 'unknown'));
   if (attnFirst) order.sort((a, b) => (rows[b].attention.length - rows[a].attention.length) || a - b);
+  if($('#teach').checked){
+    // Start with one candidate per 15 seconds to avoid a run of near duplicates.
+    order.sort((a,b)=>teachingScore(rows[b])-teachingScore(rows[a]) || a-b);
+    const bins=new Set(), first=[], rest=[];
+    for(const i of order){
+      const bin=Math.floor(rows[i].start/15);
+      if(bins.has(bin)||rows[i].checked)rest.push(i);
+      else {bins.add(bin);first.push(i)}
+    }
+    order=first.concat(rest);
+  }
   box.innerHTML = order.map((i) => {
     const r = rows[i], idle = r.act === 'idle';
+    const label = !r.checked && r.personal?.label;
+    const match = label && label !== r.act
+      ? `<button data-use="${i}" title="Apply and check this row">Use ${esc(label)}</button> <span>Suggested by visual memory</span>`
+      : label ? '<span class="badge grey">Visual match</span>' : '';
     const conf = r.source === 'manual' ? '<span class="badge grey">your label</span>' : r.act === 'oral_unspecified' ? '<span class="badge warn">Broad label</span>' : r.act === 'unknown' ? '' : r.source === 'vlm' ? `<span class="badge ${r.confidence < 0.6 ? 'warn' : 'grey'}">model ${Math.round(r.confidence * 100)}%</span>` : '';
     return `<div class="row ${idle ? 'idle' : ''}" data-i="${i}" style="--c:${actColor(r.act)}">
       <span class="time" data-seek="${i}" title="Jump here">${fmt(r.start)}–${fmt(r.end)}</span>
       ${idle ? '<span class="hint">still / no strokes</span>' : `<select data-act="${i}" title="Act">${actOptions(r.act)}</select>`}
       ${idle ? '<span></span>' : `<span class="tools"><label class="check ${r.checked ? 'on' : ''}" title="Checked: saved as your label"><input type="checkbox" data-check="${i}" ${r.checked ? 'checked' : ''} hidden>✓ ${r.checked ? 'checked' : 'check'}</label>
         <button data-merge="${i}" title="Merge with the next row" ${!$('#unknownOnly').checked && i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
-      <div class="meta">${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
+      <div class="meta">${match}${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
       ${idle ? '' : `<input type="text" class="notes" data-notes="${i}" value="${esc(r.notes)}" placeholder="Notes: what's happening (helps the AI)">`}
     </div>`;
   }).join('') || '<div class="empty">Nothing to show.</div>';
@@ -284,6 +313,13 @@ function renderRows() {
   lastCur = -1; onTime();
 }
 $('#rows').addEventListener('click', (e) => {
+  const use=e.target.closest('[data-use]');
+  if(use){
+    const r=rows[+use.dataset.use];
+    r.act=r.personal.label; r.checked=true; r.attention=[];
+    if(!r.notesEdited)r.notes='';
+    markDirty();renderRows();renderLegend();drawTimeline();return;
+  }
   const t = e.target.closest('[data-seek]'); if (t) { seek(rows[+t.dataset.seek].start + 0.01); return; }
   const m = e.target.closest('[data-merge]'); if (m) { merge(+m.dataset.merge); return; }
   const c = e.target.closest('.check'); if (c) { e.preventDefault(); const i = +c.querySelector('input').dataset.check; rows[i].checked = !rows[i].checked; markDirty(); renderRows(); }
@@ -310,7 +346,7 @@ function split() {
 }
 function merge(i) {
   const a = rows[i], b = rows[i + 1]; if (!b || b.act === 'idle') return;
-  rows.splice(i, 2, { ...a, end: b.end, checked: true, notes: [a.notes, b.notes].filter(Boolean).join(' / '), attention: [] });
+  rows.splice(i, 2, { ...a, end: b.end, personal:null, checked: true, notes: [a.notes, b.notes].filter(Boolean).join(' / '), attention: [] });
   markDirty(); renderRows(); drawTimeline();
 }
 function step(dir) {
@@ -374,7 +410,8 @@ window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault()
 $('#play').onclick = togglePlay; $('#back').onclick = () => seek(now() - 2); $('#fwd').onclick = () => seek(now() + 2);
 $('#split').onclick = split; $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
 $('#unknownOnly').onchange = () => { $('#checkall').disabled = $('#unknownOnly').checked; renderRows(); };
-$('#attnfirst').onchange = renderRows; $('#hideidle').onchange = renderRows;
+$('#teach').onchange=()=>{if($('#teach').checked)$('#attnfirst').checked=false;renderRows()};
+$('#attnfirst').onchange=()=>{if($('#attnfirst').checked)$('#teach').checked=false;renderRows()}; $('#hideidle').onchange = renderRows;
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
   // shortcuts pause only while typing (text boxes, menus, dialogs), not after clicking a checkbox or button

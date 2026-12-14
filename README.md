@@ -1,4 +1,4 @@
-# Handy Adaptive (SillyTavern + Marinara Engine) v0.19.4
+# Handy Adaptive (SillyTavern + Marinara Engine) v0.20.0
 
 The AI describes **what** is happening in the scene, the extension improvises **how** the device moves using motion learned from your hand-scripted videos, and your live feedback tunes it to your taste over time.
 
@@ -6,10 +6,12 @@ The AI describes **what** is happening in the scene, the extension improvises **
 
 Extract the ZIP, start LM Studio with a vision model on port 1234 and double-click **Start Trainer.bat**. The trainer opens on this computer. Choose a folder and click **Install & train**. Import the resulting motion_library.json in Handy Adaptive. Existing Marinara users can keep their extension.
 
+**[Personal visual learning](TRAINING.md#personal-visual-learning)** updates when you save checked labels. Use **Best to teach first** to prioritize unfamiliar scenes and disagreements. Existing users can keep their cache and choose **Learn saved labels** to import earlier examples without running LM Studio.
+
 **Installing the chat extension for the first time?** Choose the package for your chat app.
 
 - [Marinara extension](dist/handy-adaptive-marinara.zip) · [Marinara installation](docs/MARINARA.md)
-- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.19.4.zip) · [Complete user guide](docs/USER_GUIDE.md)
+- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.20.0.zip) · [Complete user guide](docs/USER_GUIDE.md)
 
 ## Install (SillyTavern)
 1. Copy the `handy-adaptive` folder into `SillyTavern/data/<your-user>/extensions/` (or `public/scripts/extensions/third-party/`), or push it to a git repo and use **Extensions → Install extension**.

@@ -105,7 +105,8 @@ class Classifier:
     def score(self, frames):
         """Separate sigmoid output per class for each frame. Keep register tokens out of the patch mean."""
         torch = self.torch
-        rows = []
+        rows, vectors = [], []
+        self.descriptor = None
         with torch.inference_mode():
             for offset in range(0, len(frames), 2):
                 batch = torch.stack([self.transform(fr) for fr in frames[offset:offset+2]]).to(self.device, self.dtype)
@@ -114,10 +115,16 @@ class Classifier:
                 if self.mirror:
                     feats = sum(feats.chunk(2)) * 0.5
                 z = (feats - self.mu) / self.sd
+                vectors.append(z)
                 logits = torch.nn.functional.linear(z, self.w, self.b)
                 if not torch.isfinite(logits).all().item():
                     raise RuntimeError("Nonfinite specialist result. Retry on CPU.")
                 rows.extend(dict(zip(self.classes, row)) for row in logits.sigmoid().tolist())
+            if vectors:
+                # Pool the normalized LoRA features before binarizing. No second network pass.
+                import numpy as np
+                bits = torch.cat(vectors).mean(0).gt(0).cpu().numpy()
+                self.descriptor = int.from_bytes(np.packbits(bits, bitorder="little").tobytes(), "little")
         return rows
 
 

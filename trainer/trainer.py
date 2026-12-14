@@ -903,6 +903,8 @@ def preserve_contact(answer):
 
 
 def evidence_text(w):
+    if w.get("source") != "manual" and (w.get("vlm") or {}).get("personal_route"):
+        return "Visual memory and frame classifier agreed"
     trace = (w.get("vlm") or {}).get("hybrid")
     if not trace or w.get("source") == "manual":
         return ""
@@ -944,13 +946,18 @@ def query_window(args, video, s, e, feat, labels):
             specialist = getattr(args, "specialist", None)
             scores = None
 
+            memory = getattr(args, "memory", None)
+            use_shortcut = bool(memory and getattr(args, "shortcut", False) and not retry
+                                and memory.report.get("eligible"))
             def classify():
                 nonlocal scores
                 scores = specialist.score(frames)
+                if memory:
+                    memory.store(args.visual_id, s, e, getattr(specialist, "descriptor", None))
                 stage(args, "Waiting for LM Studio")
 
             # Overlap independent work when the local classifier leaves the GPU to the VLM.
-            overlap = specialist is not None and getattr(args, "device", None) == "cpu"
+            overlap = not use_shortcut and specialist is not None and getattr(args, "device", None) == "cpu"
             if overlap:
                 stage(args, "CPU classifier and LM Studio")
             elif specialist is not None:
@@ -960,6 +967,13 @@ def query_window(args, video, s, e, feat, labels):
                     raise StopRequested()
             else:
                 stage(args, "Waiting for LM Studio")
+            if use_shortcut:
+                import hybrid
+                result = memory.shortcut(specialist.descriptor, hybrid.summarize(scores))
+                if result:
+                    result.update(frame_count=len(frames), width=width)
+                    print(f" {result['act']} (local visual match)")
+                    return result
             vlm = stoppable(vlm_query, args, frames, s, e, feat, labels,
                             during=classify if overlap else None)
             vlm.update(frame_count=len(frames), width=width)
@@ -1074,7 +1088,7 @@ def relabel(a, rows):
             out.append({**w, "act": "idle", "confidence": 1.0, "notes": "", "source": "auto"}); continue
         ow = old_at(s, e) or {}
         row = best_row(rows, s, e)
-        if row or ow.get("vlm"):
+        if row or ow.get("vlm") or ow.get("source") == "manual":
             prev = ow.get("vlm")
             if prev and (s != ow["start"] or e != ow["end"]):
                 # Keep this provisional prediction for display but recheck new boundaries.
@@ -1112,6 +1126,9 @@ def vision_key(args, video):
             args.width, args.frames, args.window, act_menu(args.acts, args.hints)]
     if getattr(args, "specialist", None):
         data.extend(["hybrid-v1", args.specialist.version])
+    memory = getattr(args, "memory", None)
+    if memory and getattr(args, "shortcut", False) and memory.report.get("eligible"):
+        data.extend(["local-route-v1", memory.revision])
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:20]
 
 
@@ -1159,6 +1176,12 @@ def retry_unknowns(args, sid):
     if not video or not os.path.isfile(video):
         raise ValueError("Reconnect the original video folder and try again.")
     windows = data["windows"]
+    if getattr(args, "memory", None):
+        import visual
+        args.visual_id = visual.media_id(video)
+        if data.get("visual_id", args.visual_id) != args.visual_id:
+            raise ValueError("The saved video changed. Recheck the original pair before retrying.")
+        args.memory.for_video(data.get("fingerprint"), args.visual_id)
     args.window = data["window"]
     args.acts, _ = load_acts(args.cache)
     args.hints = learned_hints(args.cache)
@@ -1250,6 +1273,10 @@ def analyze(args, video, script):
               "window": args.window, "labels": labels, "model": args.model, "complete": False, "windows": []}
     if getattr(args, "specialist", None):
         result["specialist"] = args.specialist.version
+    if getattr(args, "memory", None):
+        import visual
+        args.visual_id = result["visual_id"] = visual.media_id(video)
+        args.memory.for_video(fp, args.visual_id)
     windows = result["windows"]
 
     def snapshot():
@@ -1719,6 +1746,8 @@ def attention(seg, norms, acts):
             why.append(f"{answer.get('candidate', 'unknown')}: {answer['reason']}")
     if seg.get("source") != "manual" and act == "unknown" and seg.get("retry_reason"):
         why.append("Retry • " + seg["retry_reason"])
+    if seg.get("source") != "manual" and (seg.get("vlm") or {}).get("personal_route"):
+        why.append("Local visual match • skipped LM Studio")
     if seg.get("source") != "manual" and (seg.get("vlm") or {}).get("retry_model"):
         why.append("Recovered on retry")
     if seg.get("source") in (None, "none") or act == "unknown":
@@ -1797,7 +1826,7 @@ def unknown_reason(w):
     return reason or "No recorded reason"
 
 
-def review_data(cache, training_dir, root, sid):
+def review_data(cache, training_dir, root, sid, memory=None):
     path = analysis_files(cache).get(sid)
     with open(path, encoding="utf-8") as f:
         a = json.load(f)
@@ -1811,10 +1840,20 @@ def review_data(cache, training_dir, root, sid):
                      "source": g.get("source"), "notes": g.get("notes", ""), "position": g.get("position", ""),
                      "unknownReason": unknown_reason(g),
                      "motion": describe(g.get("features")), "evidence": evidence_text(g), "attention": attention(g, norms, acts)})
+    if memory and memory.samples:
+        import visual
+        features = memory.features(memory.source(a))
+        for g in segs:
+            if g["source"] == "manual" or g["act"] == "idle":
+                continue
+            pred = memory.head.predict(features.get(visual.bounds(g)))
+            if pred:
+                g["personal"] = pred
     video = find_video(a, training_dir)
     return {"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(video),
             "playable_guess": bool(video) and video.lower().endswith((".mp4", ".m4v", ".webm", ".mov", ".mkv")),
             "window": a.get("window", 10.0), "complete": a.get("complete", True), "reviewed": a.get("reviewed"),
+            "learning": memory.report if memory else None,
             "segments": segs, "strokes": stored_ext(a),
             "acts": [{"name": n, "description": x["description"], "builtin": x["builtin"]} for n, x in acts.items()],
             "taste": taste_marks(sid, root)}
@@ -1905,7 +1944,8 @@ class ReviewServer:
                     if parts[:2] == ["api", "videos"]:
                         return self.send(200, review_list(srv.cache, srv.training_dir))
                     if parts[:2] == ["api", "video"] and len(parts) == 3:
-                        return self.send(200, review_data(srv.cache, srv.training_dir, srv.root, parts[2]))
+                        return self.send(200, review_data(srv.cache, srv.training_dir, srv.root, parts[2],
+                                                          getattr(desktop, "memory", None)))
                     if parts[:2] == ["api", "frame"] and len(parts) == 3:
                         a = json.load(open(analysis_files(srv.cache)[parts[2]], encoding="utf-8"))
                         v = find_video(a, srv.training_dir)
@@ -1972,7 +2012,11 @@ class ReviewServer:
                     body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
                     if parts[:2] == ["api", "labels"] and len(parts) == 3:
                         new = save_review(srv.cache, parts[2], body.get("rows", []))
-                        return self.send(200, {"ok": True, "new_acts": new, "video": review_data(srv.cache, srv.training_dir, srv.root, parts[2])})
+                        if desktop:
+                            desktop.learn()
+                        return self.send(200, {"ok": True, "new_acts": new,
+                            "video": review_data(srv.cache, srv.training_dir, srv.root, parts[2],
+                                                 getattr(desktop, "memory", None))})
                     if parts[:2] == ["api", "acts"]:
                         name = act_name(body.get("name"))
                         if not name or name in IGNORE_DEFAULT:

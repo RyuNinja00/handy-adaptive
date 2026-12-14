@@ -50,7 +50,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.19.4</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.20.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
@@ -79,6 +79,8 @@ details select{flex-basis:200px}
 <p class="small">Keeps the same timestamps and verification checks. Scores may change. Keep this setting unchanged when resuming.</p>
 <div class="row pad"><label for="device">Classifier</label><select id="device"><option value="cpu">CPU · recommended</option><option value="cuda">NVIDIA CUDA 12.8</option></select><button id="repair">Repair / switch</button></div>
 <p class="small">Repair reinstalls dependencies and verifies weights. CPU leaves GPU memory for LM Studio.</p>
+<div class="pad"><label><input id="shortcut" type="checkbox">Skip LM Studio on validated visual matches</label></div>
+<p class="small" id="route">Requires strong matches across several videos. Depth and position always use full verification.</p>
 <button class="pad" id="benchmark">Benchmark checked labels</button>
 <p class="small">Compare the initial model with hybrid results after saving checked rows.</p>
 </details>
@@ -94,6 +96,14 @@ details select{flex-basis:200px}
 <div class="spread"><h2><span class="num">4</span>Review and export</h2>
 <div class="row"><button id="review" disabled>Review labels</button><button id="build" disabled>Build library</button></div></div>
 <p class="small pad">Save corrections in the review tab, then return here. Build uses all saved training in this installation.</p>
+<section class="block" id="learning" hidden>
+<div class="spread"><strong>Visual learning</strong><button id="learn" hidden>Learn saved labels</button></div>
+<p id="examples" class="small"></p><p id="learnStatus" class="small"></p>
+<details class="pad"><summary>Accuracy on held-out videos</summary>
+<p class="small" id="metrics"></p><p class="small" id="comparison"></p>
+<p class="small">Each test excludes the entire video from learning. Checked examples can favor difficult scenes. A missing suggestion counts as a miss.</p>
+<p class="small" id="labelCounts"></p></details>
+</section>
 <details class="pad" id="resolve" hidden><summary>Fix unknown labels</summary>
 <p class="small pad">Save and close any open review tab first. Choose one saved video. Both steps keep accepted labels and your edits.</p>
 <div class="row pad"><select id="savedVideo" aria-label="Saved video"></select><button id="listVideos">Refresh list</button></div>
@@ -127,9 +137,31 @@ function duration(seconds){
   if(m>=60)return Math.floor(m/60)+"h "+m%60+"m";
   return m?m+"m "+s%60+"s":s+"s";
 }
+function learning(busy){
+  const r=state.learning||{}, eligible=r.eligible||[];
+  $("learning").hidden=!state.cache;
+  $("learn").hidden=!r.missing||!state.device;
+  $("learn").disabled=busy;
+  const count=(n,word)=>(n||0)+" "+word+(n===1?"":"s");
+  $("examples").textContent=[count(r.examples,"checked example"),count(r.videos,"video"),
+    count(Object.keys(r.labels||{}).length,"label")].join(" · ");
+  $("learnStatus").textContent=state.learning_error||(r.missing?
+    count(r.missing,"example")+" need"+(r.missing===1?"s":"")+" frames. Read them now or automatically at the next training run. Keep the original videos accessible.":
+    "Save checked rows to update visual suggestions. Features stay on this computer.");
+  $("metrics").textContent=r.tested?
+    r.correct+" correct out of "+r.tested+" ("+Math.round(100*r.correct/r.tested)+"%) · "+r.offered+" suggestions":
+    "Check at least two labels across multiple videos. Each test needs two labels outside the held-out video.";
+  $("comparison").textContent=r.paired?
+    "On "+r.paired+" checked intervals with prior predictions, the original predictions got "+r.baseline+" right and visual memory alone got "+r.paired_correct+" right.":"";
+  $("labelCounts").textContent=Object.entries(r.labels||{}).map(([a,n])=>a+" × "+n).join(" · ");
+  $("route").textContent=(eligible.length?"Eligible labels · "+eligible.join(", "):"No labels have qualified yet.")+
+    " Depth and position always use full verification.";
+  $("shortcut").disabled=busy||!eligible.length;
+}
 function render(){
   const busy=state.busy||pending, canRun=!!$("model").value&&!probing;
   for(const id of ["folder","browse","window","fast","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
+  learning(busy);
   $("checkFolder").disabled=busy||checking||!$("folder").value.trim();
   $("train").disabled=busy||!canRun||!$("folder").value.trim();
   $("train").textContent=busy?"Please wait…":state.device?"Start training":"Install & train";
@@ -214,6 +246,7 @@ async function refresh(first=false){
       $("folder").value=s.prefs.folder||"";
       preferred=s.prefs.model||"";
       $("fast").checked=s.prefs.fast===true;
+      $("shortcut").checked=s.prefs.shortcut===true;
       $("window").value=String(s.prefs.window||3);
     }
     if(first||s.device!==state.device)$("device").value=s.device||"cpu";
@@ -229,21 +262,22 @@ async function refresh(first=false){
     timer=setTimeout(()=>refresh(first),2500);
   }
 }
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state.busy)refresh()});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!pending)refresh()});
+window.addEventListener("focus",()=>{if(!pending&&!state.busy&&state.cache)refresh()});
 async function run(action){
   if(pending)return;
   if(action==="repair"&&!confirm("Install or repair the selected classifier and video tools? This may download several GB."))return;
   if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
   pending=true;warn("");render();
   try{
-    await request(action,{sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
+    await request(action,{shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
        window:$("window").value,fast:$("fast").checked,recheck:$("recheck").checked,device:$("device").value});
     await refresh();
     if(action==="recover")await listVideos();
     if(action!=="stop")$("status").scrollIntoView({block:"nearest"});
   }catch(e){warn(e)}finally{pending=false;render()}
 }
-for(const id of ["train","build","benchmark","repair","stop"])$(id).onclick=()=>run(id);
+for(const id of ["train","build","benchmark","repair","stop","learn"])$(id).onclick=()=>run(id);
 for(const id of ["window","model","fast","recheck"])$(id).oninput=render;
 function folderNote(message,kind=""){
   $("folderResult").textContent=message;

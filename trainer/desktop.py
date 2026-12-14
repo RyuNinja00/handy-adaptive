@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import secrets
+import sqlite3
 import shutil
 import subprocess
 import sys
@@ -19,11 +20,17 @@ import webbrowser
 import hybrid_setup as setup
 import specialist
 import trainer as t
+import visual
+
 
 ROOT, HOME = setup.ROOT, setup.HOME
 CACHE, OUT = ROOT / "handy_cache", ROOT / "motion_library.json"
 PREFS = HOME / "preferences.json"
 URL = "http://127.0.0.1:1234/v1"
+
+
+def new_memory():
+    return visual.Memory(CACHE, specialist.VERSION)
 
 
 class LocalOnly(urllib.request.HTTPRedirectHandler):
@@ -174,6 +181,31 @@ def worker(job):
         return
     emit("Loading the frame classifier. This can take a minute...")
     t.load_specialist(args)
+
+    def extract(video, w, i, total):
+        if t.STOP.check():
+            raise t.StopRequested()
+        emit(f"Learning from saved labels • {i} of {total} older examples", int(100*(i-1)/total))
+        s, e = w["start"], w["end"]
+        frames = t.grab_many(video, [s+(e-s)*f for f in (.25, .75)], 640)
+        if not all(frames):
+            return None
+        args.specialist.score(frames)
+        return getattr(args.specialist, "descriptor", None)
+
+    args.shortcut = job.get("shortcut", False)
+    try:
+        args.memory = new_memory()
+        report = args.memory.fit(t.saved_analyses(str(CACHE)), extract)
+    except sqlite3.Error:
+        if job["action"] == "learn":
+            raise ValueError("Unable to read visual memory. Check the cache folder and free space.") from None
+        args.memory = None
+        emit("Visual memory unavailable. Continuing with the regular classifier.")
+    if job["action"] == "learn":
+        emit(f"Learned from {report['examples']} checked examples. "
+             f"{report['missing']} unavailable. Reopen Review labels to see suggestions.", 100, "done")
+        return
     if job["action"] == "retry-unknown":
         args.progress = VideoProgress(1, 1, job["sid"])
         fixed, attempted = t.retry_unknowns(args, job["sid"])
@@ -213,8 +245,23 @@ class Desktop:
         self.updated = time.monotonic()
         self.closed = threading.Event()
         self.device = ready()
+        self.memory = None
+        self.learning_error = ""
+        self.learn()
         if exe := ffmpeg():
             os.environ["HANDY_FFMPEG"] = exe
+
+    def learn(self):
+        # Fit from the checked rows on disk. The launcher needs no ML dependencies.
+        self.learning_error = ""
+        try:
+            if CACHE.is_dir():
+                memory = new_memory()
+                memory.fit(t.saved_analyses(str(CACHE)))
+                self.memory = memory
+        except (OSError, ValueError, sqlite3.Error):
+            self.memory = None
+            self.learning_error = "Could not read the local visual memory. Check free space and cache permissions."
 
     def allowed(self, req):
         origin = self.server.url.rstrip("/")
@@ -230,6 +277,7 @@ class Desktop:
         with self.lock:
             return dict(**self.phase, stage_age=int(time.monotonic()-self.updated),
                         busy=self.busy, device=self.device, cache=any(CACHE.glob("*.analysis.json")),
+                        learning=self.memory.report if self.memory else {}, learning_error=self.learning_error,
                         output=str(OUT) if OUT.is_file() else "")
 
     def update(self, message, percent=None, state="working", video=None):
@@ -288,7 +336,9 @@ class Desktop:
                 self.update(f"Recovered {count} intervals as oral_unspecified from saved evidence. Reopen Review labels.",
                             100, "done")
                 return {}
-            if action not in ("train", "benchmark", "build", "repair", "retry-unknown"):
+            if action == "learn" and not self.device:
+                raise ValueError("Install the frame classifier first.")
+            if action not in ("train", "benchmark", "build", "repair", "retry-unknown", "learn"):
                 raise ValueError("Unknown operation.")
             window = int(obj.get("window", 3))
             if window not in (3, 5, 10):
@@ -297,6 +347,7 @@ class Desktop:
             if action == "train" or (action == "benchmark" and folder):
                 folder = t.normalize_folder(folder)
             job = dict(action=action, window=window, fast=obj.get("fast") is True,
+                       shortcut=action=="train" and obj.get("shortcut") is True,
                        recheck=bool(obj.get("recheck")), key=key, folder=folder,
                        model=str(obj.get("model", "")), device=self.device or "cpu", stop=str(self.stop))
             if action == "retry-unknown":
@@ -353,12 +404,15 @@ class Desktop:
         try:
             self.perform(job)
         except t.StopRequested:
-            self.update("Stopped. Choose the same settings and start again to resume.", state="paused")
+            self.update("Stopped. Click Learn saved labels to resume." if job["action"] == "learn"
+                        else "Stopped. Choose the same settings and start again to resume.", state="paused")
         except (Exception, SystemExit) as exc:
             self.update(str(exc), state="error")
         finally:
             with self.lock:
                 self.device = ready()
+                if job["action"] in ("learn", "train", "retry-unknown"):
+                    self.learn()
                 self.busy = False
                 self.stop.unlink(missing_ok=True)
 
@@ -380,6 +434,13 @@ class Desktop:
                 return self.update(f"All {done} usable pairs are already trained. Review labels, build, or select Recheck.", 100, "done")
             if not todo:
                 raise ValueError("No usable scripts. Check that each file contains at least four actions.")
+        if action == "learn":
+            job.update(no_system=False, key="")
+            self.update("Loading the classifier to learn from saved labels...")
+            self.launch(job)
+            if self.stop.exists():
+                raise t.StopRequested()
+            return
         if action != "repair":
             self.update("Checking LM Studio with a test image before using your videos...")
             found = models(job["key"])
@@ -421,7 +482,7 @@ class Desktop:
             if not job["pairs"]:
                 raise ValueError("No usable pairs. See handy_cache/unpaired.txt for details.")
             self.server.training_dir = folder
-            t.write_json(str(PREFS), {k: job[k] for k in ("folder", "window", "model", "fast")})
+            t.write_json(str(PREFS), {k: job[k] for k in ("folder", "window", "model", "fast", "shortcut")})
         if self.stop.exists():
             raise t.StopRequested()
         self.update("Starting the local classifier...")

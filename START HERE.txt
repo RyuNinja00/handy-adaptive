@@ -37,6 +37,9 @@ learning on the trainer page to see how many examples are ready. Keep
 the original videos accessible for older labels. Click Learn saved labels
 to process those now, or let the next training run pick them up.
 
+Try Broad suggestions in Review labels. Watch the interval before accepting
+a suggestion. Click Save to keep your choices. No model run is required.
+
 Many unknowns? Save and close the review tab. Under Review and export,
 open Fix unknown labels and choose the video. Try Recover saved labels
 first. Retry remaining unknowns uses new frames. Reopen Review labels.

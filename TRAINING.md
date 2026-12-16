@@ -34,6 +34,14 @@ The bar measures the **current video**. The queue counter changes when a file fi
 - **Analysis interval** of five seconds reduces the number of model requests for long scenes. Keep three seconds if short changes matter.
 - **Resuming** works best with the same mode, interval, device, model and source files. The default accepts matching predictions from v0.19.2. Changing Fast classifier gives new predictions a different cache key. Finished files stay skipped unless you select Recheck. Stop and wait for confirmation before replacing trainer files.
 
+### Review broad suggestions
+
+Open **Review labels → Broad suggestions** for a selected video. This reads saved evidence locally. Watch each interval before choosing **Use**. A suggestion becomes a checked label only when you accept it, and **Save** applies it to the library inputs. You can leave a row unknown or select a more precise label. The filter hides rows as you accept them.
+
+- If both models support oral contact and the script cannot confirm depth, the trainer can suggest **oral_unspecified**. It also flags tentative mixed-contact cases when at least three of four frames support oral involvement. These need particular care because hand movement may dominate.
+- If all four contact observations and the specialist agree on the broad activity but the position readings conflict, the trainer can suggest **intercourse**. It never uses that conflict to choose a position.
+- Review saves keep the original interval boundaries except where you split or edit part of an interval. Earlier versions could shift boundaries on save. A warning indicates stale predictions. The trainer excludes them from broad suggestions and paired visual scores. It keeps manual labels. **Retry remaining unknowns** can collect fresh evidence for unresolved rows while the original video is accessible. Old boundaries cannot be reconstructed reliably from the shifted cache alone.
+
 ### Fix unknown labels in a saved video
 
 Save edits and close the review tab. In **Review and export → Fix unknown labels**, choose the saved video.

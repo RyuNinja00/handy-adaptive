@@ -115,6 +115,41 @@ class Hybrid(unittest.TestCase):
             self.assertEqual(after[3:],windows[3:])
             self.assertEqual(json.loads(Path(str(path)+".before-retry").read_text()), data)
 
+    def test_safe_broad_suggestions(self):
+        a = dict(act="unknown", candidate="blowjob", vision_key="test", confidence=0,
+                 reason="visual depth lacks repeated low points or a sustained low hold",
+                 contacts=["mouth"]*4, hybrid=dict(winner="bj", observations=["near_base"]*4))
+        row = dict(act="unknown", source="vlm", start=2, end=5, vlm=a)
+        self.assertEqual(t.broad_suggestion(row)["kind"], "depth")
+        for changes in [dict(vision_key=None), dict(invalid=True), dict(candidate="titjob"),
+                        dict(hybrid={**a["hybrid"], "times":[1.5, 3]})]:
+            self.assertIsNone(t.broad_suggestion({**row,"vlm":{**a,**changes}}))
+        self.assertIsNone(t.broad_suggestion({**row,"source":"manual"}))
+        a.update(reason="insufficient or conflicting frame evidence", contacts=["both","hand","mouth","both"])
+        self.assertEqual(t.broad_suggestion(row)["kind"], "mixed")
+        a.update(contacts=["hand","hand","mouth","both"])
+        self.assertIsNone(t.broad_suggestion(row))
+        a.update(candidate="intercourse", contacts=["pelvic"]*4,
+                 reason="specialist suggests doggy, posture suggests missionary",
+                 hybrid=dict(winner="doggy", observations=["front_supine"]*4))
+        self.assertEqual(t.broad_suggestion(row)["label"],"intercourse")
+        self.assertEqual(row["act"],"unknown")
+
+    def test_review_preserves_bounds_and_prediction_identity(self):
+        rows = [dict(start=0.3,end=3.3,act="unknown",source="vlm",confidence=0,
+                     vlm=dict(vision_key="exact",act="unknown",notes="",confidence=0),
+                     strokes=[[1100,10],[1900,70],[3100,20]]),
+                dict(start=3.3,end=5.3,act="idle",source="auto",confidence=1,strokes=[[4270,80]])]
+        data = dict(window=3,windows=rows)
+        self.assertEqual(t.relabel(data,[])["windows"],rows)
+        new = t.relabel(data,[dict(start=.3,end=3.3,act="handjob")])["windows"]
+        self.assertEqual(new[0]["vlm"]["vision_key"],"exact")
+        self.assertEqual(new[1],rows[1])
+        split = t.relabel(data,[dict(start=.3,end=1.5,act="handjob")])["windows"]
+        self.assertEqual([(w["start"],w["end"]) for w in split],[(.3,1.5),(1.5,3.3),(3.3,5.3)])
+        self.assertIsNone(split[1]["vlm"])
+        self.assertEqual(t.stored_ext(data),t.stored_ext(dict(windows=rows)))
+
     def test_clip_and_hold(self):
         clipped = t.motion_points([(0, 85), (1200, 4), (3600, 4), (4000, 85)], 1.5, 3)
         info = h.depth_samples(clipped, 1.5, 3, 4)

@@ -902,7 +902,47 @@ def preserve_contact(answer):
             "reason": "", "notes": "", "position": "", "who_moves": ""}
 
 
+def provisional(w):
+    """A prior review may have moved a boundary while keeping a different interval's prediction."""
+    answer = w.get("vlm") or {}
+    if "vision_key" in answer and answer["vision_key"] is None:
+        return True
+    return any(t < w["start"]-.01 or t > w["end"]+.01
+               for t in (answer.get("hybrid") or {}).get("times", []))
+
+
+def broad_suggestion(w):
+    """Review only. Do not silently turn a subtype conflict into an accepted library label."""
+    if w.get("source") != "vlm" or w.get("act") != "unknown" or provisional(w):
+        return None
+    a = w.get("vlm") or {}
+    if a.get("invalid") or not a.get("vision_key") or a.get("act") != "unknown":
+        return None
+    h = a.get("hybrid") or {}
+    c, obs = a.get("contacts") or [], h.get("observations") or []
+    why, label, winner = a.get("reason", ""), a.get("candidate"), h.get("winner")
+    if len(c) != 4:
+        return None
+    if label in {"blowjob", "deepthroat", "oral_manual"} and winner == "bj":
+        if (why == "visual depth lacks repeated low points or a sustained low hold"
+                and c == ["mouth"] * 4 and obs.count("near_base") >= 2
+                and set(obs) <= {"hidden", "near_base"}):
+            return dict(label="oral_unspecified", kind="depth", detail="Contact agrees. Depth is unconfirmed.")
+        if (why == "insufficient or conflicting frame evidence" and set(c) <= {"hand", "mouth", "both"}
+                and c.count("mouth")+c.count("both") >= 3):
+            return dict(label="oral_unspecified", kind="mixed", detail="Mixed contact. Check the video first.")
+    if (label == "intercourse" and winner in {"missionary", "cowgirl", "doggy", "side", "standing"}
+            and why.startswith("specialist suggests ") and "posture suggests" in why
+            and c == ["pelvic"]*4 and len(obs) == 4 and len(set(obs)) == 1
+            and obs[0] in {"astride_toward", "astride_away", "rear_supported", "face_down",
+                           "side_by_side", "upright_seated", "both_standing", "front_supine"}):
+        return dict(label="intercourse", kind="pose", detail="Contact agrees. Position is disputed.")
+    return None
+
+
 def evidence_text(w):
+    if provisional(w):
+        return "" if w.get("source") == "manual" else "Earlier prediction used different timing. Retry this interval."
     if w.get("source") != "manual" and (w.get("vlm") or {}).get("personal_route"):
         return "Visual memory and frame classifier agreed"
     trace = (w.get("vlm") or {}).get("hybrid")
@@ -1063,42 +1103,37 @@ def stored_ext(a):
 
 
 def relabel(a, rows):
-    """Apply your labels to a saved analysis directly: no video, script or vision model needed.
-    Slices are re-cut at your label edges; the model's earlier answers are kept for the notes."""
+    """Preserve actual sample boundaries. Stored turning points can start late or end early."""
     ext = stored_ext(a)
-    if len(ext) < 2:
-        return a
-    old = a.get("windows", [])
-
-    def old_at(s, e):
-        best, ov = None, 0.0
-        for w in old:
-            o = min(e, w["end"]) - max(s, w["start"])
-            if o > ov:
-                best, ov = w, o
-        return best
-
+    edges = sorted({round(x, 2) for r in rows for x in (r["start"], r["end"])})
     out = []
-    for s, e in slice_bounds(ext[0][0] / 1000.0, ext[-1][0] / 1000.0, a.get("window", 10.0), rows):
-        span = slice_points(ext, s * 1000, e * 1000)
-        feat = window_features(ext, s * 1000, e * 1000)
-        w = {"start": round(s, 2), "end": round(e, 2), "features": feat,
-             "strokes": [[int(t), round(p, 1)] for t, p in span]}
-        if feat is None and not best_row(rows, s, e):
-            out.append({**w, "act": "idle", "confidence": 1.0, "notes": "", "source": "auto"}); continue
-        ow = old_at(s, e) or {}
-        row = best_row(rows, s, e)
-        if row or ow.get("vlm") or ow.get("source") == "manual":
+    for ow in a.get("windows", []):
+        start, end = ow["start"], ow["end"]
+        cuts = [start] + [x for x in edges if start < x < end] + [end]
+        for s, e in zip(cuts, cuts[1:]):
+            row = best_row(rows, s, e)
             prev = ow.get("vlm")
-            if prev and (s != ow["start"] or e != ow["end"]):
-                # Keep this provisional prediction for display but recheck new boundaries.
-                prev = {**prev, "vision_key": None}
-            if s == ow["start"] and e == ow["end"] and not row:
-                w.update({k: ow[k] for k in ("retry_key", "retry_reason") if k in ow})
+            if len(cuts) == 2:
+                if not row and ow.get("source") != "manual":
+                    out.append(ow)
+                    continue
+                w = dict(ow)
+                if row:
+                    w.pop("retry_reason", None)
+                    w.pop("retry_key", None)
+                if not row and provisional(ow):
+                    prev = None
+            else:
+                # Split only this interval. Never reuse its whole-window answer on a fragment.
+                pts = [pt for pt in ow.get("strokes", [])
+                       if (s == start or pt[0] >= round(s*1000)) and (e == end or pt[0] <= round(e*1000))]
+                feat = window_features(ext, s*1000, e*1000) if len(ext) >= 2 else None
+                w = dict(start=s, end=e, features=feat, strokes=pts)
+                prev = None
+                if not row and ow.get("act") == "idle":
+                    out.append({**w, "act":"idle", "confidence":1.0, "notes":"", "source":"auto"})
+                    continue
             out.append(label_window(w, prev, row))
-        else:
-            out.append({**w, "act": ow.get("act", "unknown"), "confidence": ow.get("confidence", 0.0),
-                        "notes": ow.get("notes", ""), "source": ow.get("source", "none"), "vlm": None})
     a["windows"] = out
     a["reviewed"] = time.strftime("%Y-%m-%d %H:%M")
     return a
@@ -1151,7 +1186,7 @@ def recover_saved(cache, sid):
         data = json.load(f)
     recovered = 0
     for w in data["windows"]:
-        if not retryable(w):
+        if not retryable(w) or provisional(w):
             continue
         answer = preserve_contact(w.get("vlm"))
         if answer and answer["act"] == "oral_unspecified" and answer is not w.get("vlm"):
@@ -1212,6 +1247,10 @@ def retry_unknowns(args, sid):
                     label_window(w, answer, None)
                     resolved += 1
                 else:
+                    # Record a valid new unknown if the former evidence belongs to an old boundary.
+                    if answer["act"] == "unknown" and provisional(w):
+                        answer.update(vision_key=resume_key)
+                        label_window(w, answer, None)
                     w["retry_reason"] = answer.get("reason") or "no confirmed label"
             write_json(path, data, separators=(",", ":"))
             args.progress.complete(True)
@@ -1373,7 +1412,9 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
             progress.begin(number, len(bounds), s, e, last)
         if STOP.check():
             raise StopRequested()
-        span = slice_points(ext, s * 1000, e * 1000)
+        # Display bounds are rounded to centiseconds. Keep both original millisecond endpoints.
+        span = slice_points(ext, ext[0][0] if number == 1 else round(s*1000),
+                           ext[-1][0] if number == len(bounds) else round(e*1000))
         feat = window_features(ext, s * 1000, e * 1000)
         w = {"start": round(s, 2), "end": round(e, 2), "features": feat,
              "strokes": [[int(a), round(p, 1)] for a, p in span]}
@@ -1735,6 +1776,8 @@ def attention(seg, norms, acts):
     if act in ("idle",):
         return why
     trace = (seg.get("vlm") or {}).get("hybrid") or {}
+    if seg.get("source") == "vlm" and provisional(seg):
+        return ["Timing changed • review or retry"]
     if seg.get("source") == "vlm" and trace.get("review"):
         why.append(trace["review"])
     if legacy_risk(seg):
@@ -1815,6 +1858,8 @@ def unknown_reason(w):
         return ""
     if w.get("source") == "manual":
         return "Manually marked unknown"
+    if provisional(w):
+        return "Earlier prediction used different timing"
     answer = w.get("vlm") or {}
     reason = answer.get("reason", "")
     if not answer:
@@ -1832,13 +1877,13 @@ def review_data(cache, training_dir, root, sid, memory=None):
         a = json.load(f)
     acts, _ = load_acts(cache)
     norms = act_norms(cache)
-    if any(w.get("act") == "oral_unspecified" for w in a["windows"]):
+    if any(w.get("act") == "oral_unspecified" or broad_suggestion(w) for w in a["windows"]):
         acts.setdefault("oral_unspecified", {"description": "Oral contact with mixed or unresolved depth.", "builtin": True})
     segs = []
     for g in review_segments(a["windows"]):
         segs.append({"start": g["start"], "end": g["end"], "act": g["act"], "confidence": round(g.get("confidence", 0), 2),
                      "source": g.get("source"), "notes": g.get("notes", ""), "position": g.get("position", ""),
-                     "unknownReason": unknown_reason(g),
+                     "unknownReason": unknown_reason(g), "broad": broad_suggestion(g),
                      "motion": describe(g.get("features")), "evidence": evidence_text(g), "attention": attention(g, norms, acts)})
     if memory and memory.samples:
         import visual
@@ -1872,7 +1917,7 @@ def review_list(cache, training_dir):
                     "reviewed": a.get("reviewed"), "complete": a.get("complete", True),
                     "minutes": round((a["windows"][-1]["end"] - a["windows"][0]["start"]) / 60, 1) if a["windows"] else 0,
                     "unknown": sum(retryable(w) for w in a["windows"]),
-                    "recoverable": sum(retryable(w) and preserve_contact(w.get("vlm")) is not w.get("vlm")
+                    "recoverable": sum(retryable(w) and not provisional(w) and preserve_contact(w.get("vlm")) is not w.get("vlm")
                                        for w in a["windows"]),
                     "unsure": sum(1 for g in segs if g.get("source") == "vlm" and g.get("confidence", 1) < 0.6)})
     # videos still in the training folder and not reviewed come first

@@ -218,7 +218,8 @@ class Memory:
                 missing += 1
                 continue
             answer = w.get("vlm") or {}
-            old = answer.get("act") if not answer.get("personal_route") else None
+            stale = "vision_key" in answer and answer["vision_key"] is None
+            old = answer.get("act") if not stale and not answer.get("personal_route") else None
             samples.append((group, act, x, old))
         self.samples = samples
         self.head = Head(samples)

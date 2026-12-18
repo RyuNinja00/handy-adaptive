@@ -533,14 +533,19 @@ async function styleRun(card, seed) {
 for (const transport of ['hdsp', 'hsp']) {
     const h = await boot({ seed: 420, settings: { library: lib, transport, appId: 'APP' } });
     h.message('<handy act="blowjob" intensity="0.4"/>'); await h.advance(8000);
-    h.message('Now. <handy climax="20"/>'); await h.advance(1500);
+    const samples = [h.devPos()];
+    const observe = async ms => {
+        if (transport === 'hsp') samples.push(...await live(h, ms));
+        else await h.advance(ms);
+    };
+    h.message('Now. <handy climax="20"/>'); await observe(1500);
     const seen = [];
-    for (let i = 0; i < 22; i++) { seen.push(h.H.actEngine.intent.intensity); await h.advance(1000); }
+    for (let i = 0; i < 22; i++) { seen.push(h.H.actEngine.intent.intensity); await observe(1000); }
     const rising = seen.every((v, i) => i === 0 || v >= seen[i - 1] - 1e-9);
-    h.H.feedback('close'); await h.advance(3000);
+    h.H.feedback('close'); await observe(3000);
     const held = h.H.actEngine.intent.intensity === 1 && h.H.climax.active;
-    const vmax = transport === 'hdsp' ? Math.max(...h.dev.cmds.filter((c) => !c.rejected).map((c) => c.v)) : 0;
-    check(`(${transport}) climax push builds steadily to the peak and stays within the speed cap`, rising && seen[0] <= 0.5 && seen.at(-1) === 1 && h.H.actEngine.intent.act === 'blowjob' && vmax <= (60 + 0.8 * 540) * 1.03, `${seen[0].toFixed(2)} → ${seen.at(-1)}, fastest ${Math.round(vmax)} %/s`);
+    const vmax = transport === 'hdsp' ? Math.max(...h.dev.cmds.filter((c) => !c.rejected).map((c) => c.v)) : motion(samples).vmax;
+    check(`(${transport}) climax push builds steadily to the peak and stays within the speed cap`, rising && seen[0] <= 0.5 && seen.at(-1) === 1 && h.H.actEngine.intent.act === 'blowjob' && vmax > 0 && vmax <= (60 + 0.8 * 540) * 1.03, `${seen[0].toFixed(2)} → ${seen.at(-1)}, fastest ${Math.round(vmax)} %/s`);
     check(`(${transport}) "I'm close" during a climax push keeps going instead of easing off`, held);
     h.H.feedback('finish'); await h.advance(3000);
     const pr = h.st.extensionSettings.handy_adaptive.profile;

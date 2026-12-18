@@ -174,7 +174,7 @@ def worker(job):
                               model=job["model"], api_key=job["key"], timeout=300, device=job["device"],
                               window=job["window"], fast=job["fast"], no_system=job["no_system"], frames=4, width=640, recheck=job["recheck"],
                               hybrid=True, script=None, labels_csv=None, labels=None, vlm_notes=False,
-                              report=job.get("report"), per_label=10)
+                              report=job.get("report"), per_label=10, consensus=job.get("consensus", False))
     if job["action"] == "benchmark":
         emit("Comparing both predictions on checked labels...")
         t.benchmark(args)
@@ -237,6 +237,7 @@ def child():
 
 class Desktop:
     def __init__(self):
+        self.output = OUT
         self.token = secrets.token_urlsafe(32)
         self.stop = HOME / ("stop-" + self.token[:12])
         self.lock = threading.RLock()
@@ -278,7 +279,7 @@ class Desktop:
             return dict(**self.phase, stage_age=int(time.monotonic()-self.updated),
                         busy=self.busy, device=self.device, cache=any(CACHE.glob("*.analysis.json")),
                         learning=self.memory.report if self.memory else {}, learning_error=self.learning_error,
-                        output=str(OUT) if OUT.is_file() else "")
+                        output=str(self.output) if self.output.is_file() else "")
 
     def update(self, message, percent=None, state="working", video=None):
         with self.lock:
@@ -328,9 +329,9 @@ class Desktop:
                 threading.Timer(.3, self.closed.set).start()
                 return {}
             if action == "show":
-                if os.name == "nt" and OUT.is_file():
-                    subprocess.Popen(["explorer.exe", "/select,", str(OUT)])
-                return dict(path=str(OUT))
+                if os.name == "nt" and self.output.is_file():
+                    subprocess.Popen(["explorer.exe", "/select,", str(self.output)])
+                return dict(path=str(self.output))
             if action == "recover":
                 count = t.recover_saved(str(CACHE), str(obj.get("sid", "")))
                 self.update(f"Recovered {count} intervals as oral_unspecified from saved evidence. Reopen Review labels.",
@@ -347,6 +348,7 @@ class Desktop:
             if action == "train" or (action == "benchmark" and folder):
                 folder = t.normalize_folder(folder)
             job = dict(action=action, window=window, fast=obj.get("fast") is True,
+                       consensus=obj.get("consensus") is True and action in ("train", "benchmark", "build"),
                        shortcut=action=="train" and obj.get("shortcut") is True,
                        recheck=bool(obj.get("recheck")), key=key, folder=folder,
                        model=str(obj.get("model", "")), device=self.device or "cpu", stop=str(self.stop))
@@ -423,8 +425,15 @@ class Desktop:
             taste = t.find_taste(argparse.Namespace(taste=None, cache=str(CACHE)))
             if not taste and folder and (Path(folder) / "handy-profile.json").is_file():
                 taste = str(Path(folder) / "handy-profile.json")
-            t.build(argparse.Namespace(analyses=[str(CACHE)], out=str(OUT), min_confidence=.5, max_motifs=60,
+            consensus = job.get("consensus", False)
+            dest = OUT.with_name("motion_library.consensus.json") if consensus else OUT
+            summary = t.build(argparse.Namespace(analyses=[str(CACHE)], out=str(dest), consensus=consensus,
+                                       min_confidence=.5, max_motifs=60,
                                        ignore=None, taste=taste, summary_url="", summary_model="", model="", api_key=""))
+            self.output = dest
+            if summary:
+                return self.update(f"Consensus library ready. Added {summary['included_seconds']:.1f} s from saved evidence. "
+                                   f"Import {dest.name}. Original library unchanged.", 100, "built")
             return self.update("Library ready. In Marinara, open Handy Adaptive settings and choose Import motion_library.json.",
                                100, "built")
         if action == "train":
@@ -482,7 +491,7 @@ class Desktop:
             if not job["pairs"]:
                 raise ValueError("No usable pairs. See handy_cache/unpaired.txt for details.")
             self.server.training_dir = folder
-            t.write_json(str(PREFS), {k: job[k] for k in ("folder", "window", "model", "fast", "shortcut")})
+            t.write_json(str(PREFS), {k: job[k] for k in ("folder", "window", "model", "fast", "shortcut", "consensus")})
         if self.stop.exists():
             raise t.StopRequested()
         self.update("Starting the local classifier...")
@@ -493,11 +502,18 @@ class Desktop:
             return
         if action == "benchmark":
             results = json.loads(Path(job["report"]).read_text(encoding="utf-8"))
+            if "consensus" in results:
+                c = results["consensus"]
+                return self.update(f"Checked {results['windows']} samples across {len(results['by_source'])} source(s). "
+                                   f"Exact accuracy: hybrid {results['accuracy']:.1%}, consensus {c['accuracy']:.1%}. "
+                                   f"Coverage {results['coverage']:.1%} → {c['coverage']:.1%}. Details in {job['report']}",
+                                   100, "compared")
             return self.update(f"Checked {results['windows']} samples. Accuracy changed from "
                                f"{results['first_pass']['accuracy']:.0%} to {results['accuracy']:.0%}. "
                                f"Hybrid coverage {results['coverage']:.0%}. Details in {job['report']}", 100, "compared")
         note = f" {len(skipped)} skipped. See handy_cache/unpaired.txt." if skipped else ""
-        self.update(f"Finished {len(job['pairs'])} pair(s). {done} already trained.{note} Review and save your corrections next.",
+        next_step = "Build library to include automatic decisions." if job.get("consensus") else "Review and save your corrections next."
+        self.update(f"Finished {len(job['pairs'])} pair(s). {done} already trained.{note} {next_step}",
                     100, "done")
 
 

@@ -143,6 +143,13 @@ def check_page(package, videos, url):
         p.wait_for_selector("#path:visible")
         assert "doggy" in json.loads((package/"motion_library.json").read_text())["acts"]
         assert "Marinara" in p.inner_text("#message")
+        assert not p.is_checked("#consensus")
+        before = (package/"motion_library.json").read_bytes()
+        p.check("#consensus")
+        p.click("#build")
+        p.wait_for_function("!state.busy && !pending && state.output.endsWith('motion_library.consensus.json')")
+        assert (package/"motion_library.json").read_bytes() == before
+        assert "doggy" in json.loads((package/"motion_library.consensus.json").read_text())["acts"]
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors

@@ -11,6 +11,18 @@
 5. **Review labels** opens a new tab. Watch a few intervals, check correct labels, fix errors and click **Save**. Return to the trainer tab and click **Build library**. Use **Show in folder** to find the result.
 6. In Marinara, open **Handy Adaptive** settings, click **Import motion_library.json** and select that file. Choose **Exit** in the trainer when finished.
 
+### Automatic consensus without review
+
+This option starts off. To try existing training, enable **Automatic consensus for unresolved intervals** and click **Build consensus library**. This works offline with saved hybrid evidence. It uses the whole installation cache, including usable parts of unfinished analyses. The build leaves your analyses and normal library alone. Import **motion_library.consensus.json** using the usual import button. Reimport your original **motion_library.json** to switch back.
+
+For new pairs, enable the option before **Start training**. To revisit completed pairs, also select **Recheck finished pairs in this folder and keep manual labels**. After training, build the consensus library. The trainer may ask your existing vision server to inspect four different frames on selected conflicts. This can take longer. It saves the extra evidence in the analysis cache. It never turns a prediction into a manual example.
+
+When the evidence agrees on the activity but depth or posture is uncertain, the export can use a broader label. It leaves unsupported cases unresolved. A broad label will still count as a miss for an exact subtype in the benchmark.
+
+With checked labels and the original media available, use **Benchmark checked labels** with consensus enabled. Both modes share the same fresh initial prediction. The report separates exact matches, broad matches, coverage, precision on new predictions and results by source. Scores describe this sample only. Extra exported time alone cannot establish accuracy.
+
+For the command line, use `python trainer/trainer.py build handy_cache --consensus`. For an online run add `--hybrid --frames 4 --consensus` to analyze, auto or benchmark. An explicit custom output path controls where the file goes.
+
 ### Personal visual learning
 
 **Review labels → Best to teach first** puts disagreements, unfamiliar frames and uncertain results near the top. It spreads the first choices across the video. Watch a row, correct its label or check the existing one, then **Save**. A **Use** button applies a suggestion and checks that row. Review it before saving. Only use **Check all** after verifying every known label.

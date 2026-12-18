@@ -50,7 +50,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.20.1</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.21.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
@@ -73,6 +73,8 @@ details select{flex-basis:200px}
 <p class="small pad" id="mode"></p>
 <div class="pad" id="existing" hidden><label><input id="recheck" type="checkbox">Recheck finished pairs in this folder and keep manual labels</label></div>
 <p id="setup" class="small pad" hidden>First run installs video tools, PyTorch and <a href="https://huggingface.co/gooner-dan/jav-act-classifier" target="_blank" rel="noreferrer">classifier weights</a> (1.22 GB plus dependencies). Allow several GB of free space. <a href="https://huggingface.co/timm/vit_large_patch16_dinov3.lvd1689m/blob/main/LICENSE.md" target="_blank" rel="noreferrer">DINOv3 terms</a></p>
+<div class="pad"><label><input id="consensus" type="checkbox">Automatic consensus for unresolved intervals</label></div>
+<p class="small" id="consensusHelp">During training, check selected conflicts on four new frames with the same provider. May increase run time. Build can also use saved evidence offline and writes a separate library.</p>
 <details class="pad"><summary>Advanced options</summary>
 <div class="row pad"><label for="window">Analysis interval</label><select id="window"><option value="3">3 seconds · most detail</option><option value="5">5 seconds · balanced</option><option value="10">10 seconds · fastest</option></select></div>
 <div class="pad"><label><input id="fast" type="checkbox">Fast classifier · skip mirrored copies</label></div>
@@ -95,7 +97,7 @@ details select{flex-basis:200px}
 <section class="block">
 <div class="spread"><h2><span class="num">4</span>Review and export</h2>
 <div class="row"><button id="review" disabled>Review labels</button><button id="build" disabled>Build library</button></div></div>
-<p class="small pad">Save corrections in the review tab, then return here. Build uses all saved training in this installation.</p>
+<p class="small pad">Review is optional. Build uses all saved training in this installation, including partial analyses.</p>
 <section class="block" id="learning" hidden>
 <div class="spread"><strong>Visual learning</strong><button id="learn" hidden>Learn saved labels</button></div>
 <p id="examples" class="small"></p><p id="learnStatus" class="small"></p>
@@ -160,13 +162,14 @@ function learning(busy){
 }
 function render(){
   const busy=state.busy||pending, canRun=!!$("model").value&&!probing;
-  for(const id of ["folder","browse","window","fast","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
+  for(const id of ["consensus","folder","browse","window","fast","retry","model","key","device","repair","quit","recheck"]) $(id).disabled=!!busy;
   learning(busy);
   $("checkFolder").disabled=busy||checking||!$("folder").value.trim();
   $("train").disabled=busy||!canRun||!$("folder").value.trim();
   $("train").textContent=busy?"Please wait…":state.device?"Start training":"Install & train";
   $("retry").disabled=busy||probing;
   $("benchmark").disabled=busy||!state.cache||!canRun;
+  $("build").textContent=$("consensus").checked?"Build consensus library":"Build library";
   $("build").disabled=$("review").disabled=busy||!state.cache;
   $("existing").hidden=!state.cache;
   $("resolve").hidden=!state.cache;
@@ -247,6 +250,7 @@ async function refresh(first=false){
       preferred=s.prefs.model||"";
       $("fast").checked=s.prefs.fast===true;
       $("shortcut").checked=s.prefs.shortcut===true;
+      $("consensus").checked=s.prefs.consensus===true;
       $("window").value=String(s.prefs.window||3);
     }
     if(first||s.device!==state.device)$("device").value=s.device||"cpu";
@@ -270,7 +274,7 @@ async function run(action){
   if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
   pending=true;warn("");render();
   try{
-    await request(action,{shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
+    await request(action,{consensus:$("consensus").checked,shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
        window:$("window").value,fast:$("fast").checked,recheck:$("recheck").checked,device:$("device").value});
     await refresh();
     if(action==="recover")await listVideos();
@@ -278,7 +282,7 @@ async function run(action){
   }catch(e){warn(e)}finally{pending=false;render()}
 }
 for(const id of ["train","build","benchmark","repair","stop","learn"])$(id).onclick=()=>run(id);
-for(const id of ["window","model","fast","recheck"])$(id).oninput=render;
+for(const id of ["window","model","fast","recheck","consensus"])$(id).oninput=render;
 function folderNote(message,kind=""){
   $("folderResult").textContent=message;
   $("folderResult").className="small "+kind;

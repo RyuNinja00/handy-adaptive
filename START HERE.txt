@@ -13,6 +13,12 @@ Handy Adaptive trainer  |  Windows
 6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
    and select the file you just built. Use Exit on the trainer page when done.
 
+Optional automatic mode for version 0.21.0
+Enable Automatic consensus for unresolved intervals before training.
+Skip step 5 and choose Build consensus library. For existing hybrid training
+you can build immediately, offline. Import motion_library.consensus.json
+in step 6. Your normal motion_library.json stays available for rollback.
+
 First run needs internet and several GB of space. If prompted, allow the
 launcher to install Python 3.12 or install the 64-bit version yourself.
 Video tools and the frame classifier install automatically on your first run.

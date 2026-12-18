@@ -323,7 +323,7 @@ def act_profile(cache):
             p["feats"].append((f, dur))
             if w.get("source") == "manual":
                 p["manual"].append((f, dur))
-                if w.get("vlm") and w["vlm"].get("act"):
+                if w.get("vlm") and w["vlm"].get("act") and not provisional(w):
                     p["manual_n"] += 1
                     p["disagree"] += w["vlm"]["act"] != act
     return prof
@@ -940,6 +940,140 @@ def broad_suggestion(w):
     return None
 
 
+# Optional evidence layer. Keep the first decision intact for replay and comparison.
+CONSENSUS_VERSION = 1
+
+
+def unanimous_family(trace):
+    if not isinstance(trace, dict) or not isinstance(trace.get("scores"), dict):
+        return False
+    winner = trace.get("winner")
+    if not isinstance(winner, str):
+        return False
+    score = trace["scores"].get(winner)
+    return (winner and trace.get("votes") == [winner]*4 and
+            type(score) in (int, float) and .90 <= score <= 1)
+
+
+def second_times(w):
+    s, e = w["start"], w["end"]
+    return [round(s + (e-s)*f, 2) for f in (.0625, .4375, .5625, .9375)]
+
+
+def consensus_route(w):
+    """Return (destination, reason, needs_blind_read) or None. No confidence-only overrides."""
+    a = w.get("vlm")
+    if (w.get("source") != "vlm" or w.get("act") != "unknown" or not isinstance(a, dict)
+            or a.get("act") != "unknown" or a.get("invalid") is not False or not a.get("vision_key")
+            or a.get("frame_count") != 4 or not isinstance(a.get("reason"), str)
+            or not isinstance(a.get("candidate"), str) or w["end"] - w["start"] < .6):
+        return None
+    h = a.get("hybrid")
+    contacts = read_contacts(a, 4)
+    if not contacts or not unanimous_family(h):
+        return None
+    stamps, obs = h.get("times", []), h.get("observations", [])
+    if (not isinstance(stamps, list) or not isinstance(obs, list)
+            or any(type(t) not in (int, float) or not math.isfinite(t) for t in stamps)
+            or any(not isinstance(x, str) for x in obs) or provisional(w)):
+        return None
+    broad = broad_suggestion(w)
+    if broad and broad["kind"] in ("pose", "depth"):
+        # The existing focused read has already verified the parent, not the subtype.
+        if (h.get("primary") == a["candidate"] and len(obs) == 4 and len(stamps) == 4
+                and len(set(stamps)) == 4 and all(w["start"] <= t <= w["end"] for t in stamps)):
+            return broad["label"], broad["kind"], False
+    if (a.get("reason") != "insufficient or conflicting frame evidence"
+            or a["candidate"] not in CONTACTS):
+        return None
+    winner = h["winner"]
+    if broad and broad["kind"] == "mixed":
+        return "oral_unspecified", "mixed", True
+    if winner in ("handjob", "footjob") and contacts == [CONTACTS[winner]]*4:
+        return winner, "unanimous", True
+    return None
+
+
+def check_consensus(args, video, w):
+    """One additional blind pass on shifted frames. Never replace the original model decision."""
+    if not getattr(args, "consensus", False) or not getattr(args, "specialist", None):
+        return False
+    route = consensus_route(w)
+    if not route or not route[2]:
+        return False
+    import hybrid
+    a = w["vlm"]
+    times = second_times(w)
+    prior = a.get("second_read") or {}
+    if (isinstance(prior, dict) and prior.get("version") == CONSENSUS_VERSION and prior.get("times") == times
+            and prior.get("key") == a["vision_key"]):
+        return False
+    stage(args, "Checking conflicting evidence on new frames")
+    frames = grab_many(video, times, a.get("width") or args.width)
+    if STOP.check():
+        raise StopRequested()
+    if len(frames) != 4 or not all(frames):
+        return False
+    summary = hybrid.summarize(args.specialist.score(frames))
+    if STOP.check():
+        raise StopRequested()
+    record = dict(version=CONSENSUS_VERSION, key=a["vision_key"], times=times, specialist=summary)
+    if unanimous_family(summary) and summary["winner"] == a["hybrid"]["winner"]:
+        prompt = frame_prompt(4) + (
+            "Use unclear when contact cannot be seen. Set changed=true for an activity switch. "
+            'Return only {"contacts":[four tokens in order],"changed":false}.')
+        try:
+            result = json_answer(stoppable(visual_request, args, prompt, frames))
+        except VLMError:
+            print("  ! Optional verification unavailable. Kept original decision.")
+            return False
+        contacts = read_contacts(result, 4)
+        if not contacts or type(result.get("changed")) is not bool:
+            return False
+        record.update(contacts=contacts, changed=result["changed"])
+    a["second_read"] = record
+    return True
+
+
+def consensus_decision(w):
+    """Checked rows, accepted labels, stale and malformed evidence never enter this path."""
+    route = consensus_route(w)
+    if not route:
+        return None
+    label, reason, fresh = route
+    if fresh:
+        a = w["vlm"]
+        second = a.get("second_read") or {}
+        if not isinstance(second, dict):
+            return None
+        summary = second.get("specialist") or {}
+        contacts = read_contacts(second, 4)
+        if (second.get("version") != CONSENSUS_VERSION or second.get("key") != a["vision_key"]
+                or second.get("times") != second_times(w)
+                or second.get("changed") is not False or len(contacts) != 4
+                or not unanimous_family(summary) or summary["winner"] != a["hybrid"]["winner"]):
+            return None
+        if reason == "mixed":
+            if not set(contacts) <= {"mouth", "both"}:
+                return None
+        elif contacts != [CONTACTS[label]]*4:
+            return None
+    return label, reason
+
+
+def consensus_segments(windows, ignore, stats, threshold):
+    """Isolate additions so an adjacent recovery cannot change a previously rated phrase."""
+    extra = []
+    for w in windows:
+        decision = consensus_decision(w)
+        if not decision or decision[0] in ignore or threshold > .6:
+            continue
+        label, reason = decision
+        stats[reason] = stats.get(reason, 0) + 1
+        extra.append(dict(w, act=label, confidence=.6, notes="", position="", consensus=True))
+    return merge_windows(extra, ignore)
+
+
 def evidence_text(w):
     if provisional(w):
         return "" if w.get("source") == "manual" else "Earlier prediction used different timing. Retry this interval."
@@ -958,6 +1092,9 @@ def evidence_text(w):
         parts.append(f"{depth['excursions']} low excursion(s)" + (" + low hold" if depth["hold"] else ""))
     if trace.get("observations"):
         parts.append("focused frames " + ", ".join(trace["observations"]))
+    extra = consensus_decision(w)
+    if extra:
+        parts.append(f"Optional consensus export: {extra[0]} ({extra[1]})")
     return " | ".join(parts)
 
 
@@ -1439,8 +1576,9 @@ def analyze_windows(args, video, ext, cached, manual, labels, windows, save):
             if vlm:
                 vlm["vision_key"] = args.vision_key
         windows.append(label_window(w, vlm, row))
-
-        if need_vlm:
+        checked = (getattr(args, "consensus", False) and allow and not row and vlm and vlm.get("vision_key") == args.vision_key
+                   and check_consensus(args, video, w))
+        if need_vlm or checked:
             save()
         if progress:
             progress.complete(bool(need_vlm))
@@ -1610,6 +1748,9 @@ def build(args):
     acts_dir = next((p for p in args.analyses if os.path.isdir(p)), DEFAULT_CACHE)
     acts = load_acts(acts_dir)[0]
     per_act, unfinished = {}, 0
+    consensus = getattr(args, "consensus", False)
+    additions = {}
+    extra_seconds = 0.0
     for path in files:
         with open(path, encoding="utf-8") as f:
             a = json.load(f)
@@ -1627,11 +1768,19 @@ def build(args):
                     w.get("confidence", 0) >= args.min_confidence and not legacy_risk(w)) else {**w, "act": "unknown"}
                 for w in a["windows"]]
         excluded = [(w["start"] * 1000, w["end"] * 1000) for w in sure if w["act"] in ignore]
-        for seg in merge_windows(sure, ignore):
+        segments = merge_windows(sure, ignore)
+        if consensus:
+            segments.extend(consensus_segments(a["windows"], ignore, additions, args.min_confidence))
+        for seg in segments:
             secs = seg["end"] - seg["start"]
             if secs < 2:
                 continue
-            if not seg["features"] or seg["features"].get("hold"):
+            if consensus and seg.get("consensus"):
+                # Never borrow surrounding motion for inferred labels.
+                if not seg["features"] or seg["features"].get("hold"):
+                    continue
+                extra_seconds += secs
+            elif not seg["features"] or seg["features"].get("hold"):
                 # a short moment (a gag at the base, a lick): include the moves into and out of it
                 s0, e0 = seg["start"] * 1000 - 1500, seg["end"] * 1000 + 1500
                 for lo, hi in excluded:
@@ -1665,6 +1814,7 @@ def build(args):
     rated = {}
     for mid in set(ratings) | set(finishers):
         src, _, at = mid.rpartition("@")
+        at = re.sub(r"~auto-[a-f0-9]{16}$", "", at)
         if at.isdigit():
             r = ratings.get(mid, 0)
             rated.setdefault(src, []).append((int(at) / 1000.0, 1.0 if finishers.get(mid) or r > 0.2 else -0.5 if r < -0.3 else 0.0))
@@ -1704,13 +1854,22 @@ def build(args):
         pools = {}
         for src, s in segs:
             seg_rng = random.Random(f"{src}@{s['start']}")
-            pools.setdefault(src, []).extend(cut_motifs(s, src, seg_rng))
+            motifs = cut_motifs(s, src, seg_rng)
+            if consensus and s.get("consensus"):
+                for motif in motifs:
+                    tag = hashlib.sha256(json.dumps([act, motif["start"], motif["strokes"]]).encode()).hexdigest()[:16]
+                    motif["id"] += "~auto-" + tag
+            pools.setdefault(src, []).extend(motifs)
         entry["motifs"], entry["_stats"] = choose_motifs(act, pools, args.max_motifs, previous.get(act, []), ratings, finishers)
         lib["acts"][act] = entry
 
     stats = {a: e.pop("_stats") for a, e in lib["acts"].items()}
     if not lib["acts"]:
         sys.exit("No usable acts. Review uncertain labels or check the model output. Existing library left untouched.")
+    if consensus:
+        lib["consensus"] = dict(version=CONSENSUS_VERSION, eligible_windows=additions,
+                                included_seconds=round(extra_seconds, 2))
+        print(f"Consensus: {sum(additions.values())} eligible windows, {extra_seconds:.2f} usable seconds added.")
     # Publish only complete files, including the one-step backup.
     dest = os.path.abspath(args.out)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest)) as tmpdir:
@@ -1736,6 +1895,7 @@ def build(args):
     thin = [a for a, e in lib["acts"].items() if e["seconds"] < 120]
     if thin:
         print(f"\nTip: {', '.join(thin)} have under 2 minutes of examples; add more for better variety.")
+    return lib.get("consensus")
 
 
 
@@ -1811,16 +1971,18 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    try:
-        with open(os.path.join(root, "motion_library.json"), encoding="utf-8") as f:
-            for e in json.load(f).get("acts", {}).values():
-                for m in e.get("motifs", []):
-                    lengths[m["id"]] = sum(d for d, _ in m["strokes"])
-    except (OSError, ValueError):
-        pass
+    for filename in ("motion_library.consensus.json", "motion_library.json"):
+        try:
+            with open(os.path.join(root, filename), encoding="utf-8") as f:
+                for e in json.load(f).get("acts", {}).values():
+                    for m in e.get("motifs", []):
+                        lengths[m["id"]] = sum(d for d, _ in m["strokes"])
+        except (OSError, ValueError):
+            pass
     marks = []
     for mid in set(ratings) | set(finishers):
         src, _, at = mid.rpartition("@")
+        at = re.sub(r"~auto-[a-f0-9]{16}$", "", at)
         if src != source_id or not at.isdigit():
             continue
         start = int(at) / 1000.0
@@ -2893,7 +3055,7 @@ def build_finished(args):
     """Build the library from videos whose training is finished (never from a half-done one)."""
     build(argparse.Namespace(analyses=[args.cache], out=args.out, min_confidence=0.5, max_motifs=args.max_motifs,
                              ignore=None, taste=find_taste(args), summary_url="", summary_model="", model=args.model,
-                             api_key=args.api_key, timeout=args.timeout, complete_only=True))
+                             api_key=args.api_key, timeout=args.timeout, complete_only=True, consensus=getattr(args, "consensus", False)))
 
 
 def exports_dir(args):
@@ -3208,6 +3370,18 @@ def show_comparison(result):
         print(f"{pair} errors: {prior['confusions'].get(pair, 0)} before, {result['confusions'].get(pair, 0)} after")
 
 
+def parent_score(pairs):
+    """Separate contact-family correctness from strict label correctness."""
+    import hybrid
+    def parent(label):
+        if label in hybrid.FAMILIES["bj"] or label == "oral_unspecified":
+            return "oral_unspecified"
+        if label in hybrid.POSES.values():
+            return "intercourse"
+        return label
+    return score_predictions([(parent(actual), parent(pred)) for actual, pred in pairs])
+
+
 def benchmark(args):
     """Fresh inference only. Never save predictions to the training cache or send the checked label."""
     args.acts, _ = load_acts(args.cache)
@@ -3219,7 +3393,8 @@ def benchmark(args):
             continue
         ext = stored_ext(a) if getattr(args, "hybrid", False) else []
         for w in a.get("windows", []):
-            if w.get("source") != "manual" or w.get("act") not in args.acts or not w.get("features"):
+            broad_target = getattr(args, "consensus", False) and w.get("act") == "oral_unspecified"
+            if w.get("source") != "manual" or (w.get("act") not in args.acts and not broad_target) or not w.get("features"):
                 continue
             if w["end"] - w["start"] < 0.6:
                 continue
@@ -3257,6 +3432,8 @@ def benchmark(args):
     sample_id = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:12]
     print(f"Testing {len(sample)} checked windows on {args.model} (sample {sample_id})")
     pairs, baseline, errors = [], [], 0
+    comparison, by_source, additions = [], {}, []
+    consensus = getattr(args, "consensus", False)
     with STOP:
         try:
             for video, w, ext in sample:
@@ -3268,6 +3445,19 @@ def benchmark(args):
                     errors += 1
                 pred = result["act"] if result and result.get("confidence", 0) >= 0.5 else "unknown"
                 pairs.append((w["act"], pred))
+                if consensus:
+                    # Reuse the same fresh first pass. The target is only used for scoring.
+                    proposal = None
+                    if pred == "unknown" and result:
+                        blind = dict(start=w["start"], end=w["end"], source="vlm", act=pred,
+                                     vlm=dict(result, vision_key="benchmark"))
+                        check_consensus(args, video, blind)
+                        proposal = consensus_decision(blind)
+                    output = proposal[0] if proposal else pred
+                    comparison.append((w["act"], output))
+                    by_source.setdefault(video, []).append((w["act"], pred, output))
+                    if proposal:
+                        additions.append((w["act"], output))
                 trace = (result or {}).get("hybrid", {})
                 base = trace.get("primary", pred) if trace.get("primary_confidence", 1) >= .5 else "unknown"
                 baseline.append((w["act"], base))
@@ -3277,6 +3467,16 @@ def benchmark(args):
                        frames=args.frames, width=args.width, **score_predictions(pairs))
     if getattr(args, "specialist", None):
         report_data.update(specialist=args.specialist.version, first_pass=score_predictions(baseline))
+    if consensus:
+        report_data["consensus"] = score_predictions(comparison)
+        report_data["added_only"] = score_predictions(additions)
+        report_data["by_source"] = [
+            dict(hybrid=score_predictions([(y, p) for y, p, _ in rows]),
+                 consensus=score_predictions([(y, q) for y, _, q in rows]))
+            for _, rows in sorted(by_source.items())]
+        report_data["consensus_version"] = CONSENSUS_VERSION
+        report_data["parent_scores"] = dict(hybrid=parent_score(pairs), consensus=parent_score(comparison),
+                                             added_only=parent_score(additions))
     print(json.dumps(report_data, indent=2))
     if "first_pass" in report_data:
         show_comparison(report_data)
@@ -3368,10 +3568,17 @@ def main():
     vlm_opts(bench)
     bench.set_defaults(model="", vlm_url="http://localhost:1234/v1")
 
+    for action in (a, u, bench, b):
+        action.add_argument("--consensus", action="store_true",
+                            help="opt in to extra hybrid verification or export supported unknowns from saved evidence")
     for action in (a, u, bench):
         action.add_argument("--hybrid", action="store_true", help="combine the local frame classifier, VLM and script")
         action.add_argument("--device", choices=("cpu", "cuda"), default="cpu", help="hybrid classifier device")
     args = ap.parse_args()
+    if getattr(args, "consensus", False) and args.cmd in ("build", "auto") and args.out == DEFAULT_OUT:
+        args.out = os.path.join(os.path.dirname(DEFAULT_OUT), "motion_library.consensus.json")
+    if getattr(args, "consensus", False) and args.cmd != "build" and (not args.hybrid or args.frames != 4):
+        ap.error("Online --consensus requires --hybrid and --frames 4. Offline build uses stored evidence.")
     if args.cmd == "benchmark":
         if args.per_label < 1 or args.frames < 2 or args.width < 2:
             ap.error("Use --per-label >= 1 and --frames and --width >= 2.")

@@ -1891,7 +1891,7 @@ def build(args):
         print(f"Consensus: {sum(additions.values())} eligible windows, {extra_seconds:.2f} usable seconds added.")
     if refiner:
         refiner.check()
-        lib["refinement"] = {k: v for k, v in refiner.report.items() if k != "decisions"}
+        lib["refinement"] = {k: v for k, v in refiner.report.items() if k not in ("decisions", "queue")}
     # Publish only complete files, including the one-step backup.
     dest = os.path.abspath(args.out)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest)) as tmpdir:
@@ -1995,7 +1995,7 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    for filename in ("motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
+    for filename in ("motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
         try:
             with open(os.path.join(root, filename), encoding="utf-8") as f:
                 for e in json.load(f).get("acts", {}).values():

@@ -121,6 +121,9 @@ class Refiner:
         self.counts["missing"] += sum(visual.bounds(w) not in result for w in todo)
         return result
 
+    def validate(self):
+        return calibrate(self.samples, self.check)
+
     def fit(self, files):
         records = []
         for path in files:
@@ -152,6 +155,10 @@ class Refiner:
                                       and a.get("confidence", 0) >= .5) else None
                 if old in self.t.IGNORE_DEFAULT:
                     old = None
+                if (getattr(self, "compare_unknown", False) and a.get("act") == "unknown"
+                        and a.get("vision_key") and not self.t.provisional(w) and not a.get("invalid")
+                        and not a.get("personal_route") and "change" not in str(a.get("reason", "")).lower()):
+                    old = "unknown"
                 item = group, w["act"], x, old, w["start"]
                 prior = rows.setdefault((group, key), item)
                 if prior is not None and prior[1] != item[1]:
@@ -159,7 +166,7 @@ class Refiner:
         self.samples = [r for r in rows.values() if r]
         self.emit("Checking personal matches on held-out videos")
         self.report.update(examples=len(self.samples), sources=len({r[0] for r in self.samples}),
-                           **calibrate(self.samples, self.check))
+                           **self.validate())
         self.report["eligible"] = [a for a, s in self.report["labels"].items() if s["eligible"]]
         self.check()
 
@@ -204,9 +211,13 @@ class Refiner:
         return result
 
 
-def run(t, cache, output, memory, emit, extract=None, taste=None):
+def run(t, cache, output, memory, emit, extract=None, taste=None, adaptive=False):
     from types import SimpleNamespace
-    refiner = Refiner(t, memory, emit, extract)
+    if adaptive:
+        from adaptive import Adaptive
+        refiner = Adaptive(t, memory, emit, extract)
+    else:
+        refiner = Refiner(t, memory, emit, extract)
     emit("Learning from saved checks across all videos")
     t.build(SimpleNamespace(analyses=[str(cache)], out=str(output), min_confidence=.5, max_motifs=60,
                             ignore=None, taste=taste, summary_url="", summary_model="", model="", api_key="",

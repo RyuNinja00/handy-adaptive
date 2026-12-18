@@ -161,7 +161,15 @@ def check_page(package, videos, url):
         assert "doggy" in json.loads((package/"motion_library.refined.json").read_text())["acts"]
         assert (package/"handy_cache"/"fixture.analysis.json").read_bytes()==cache_before
         assert (package/"motion_library.json").read_bytes()==before
-        assert "No personal changes qualified" in p.inner_text("#coverage")
+        assert "No cross-video rules qualified" in p.inner_text("#coverage")
+        refined=(package/"motion_library.refined.json").read_bytes()
+        p.check("#adaptive")
+        p.click("#refine")
+        p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.output.endsWith('motion_library.adaptive.json'))")
+        assert p.is_visible("#audit"),p.inner_text("#message")
+        assert (package/"motion_library.refined.json").read_bytes()==refined
+        assert (package/"handy_cache"/"fixture.analysis.json").read_bytes()==cache_before
+        assert (package/"motion_library.adaptive.json").exists()
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors

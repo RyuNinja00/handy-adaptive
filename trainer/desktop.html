@@ -58,7 +58,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.22.0</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.23.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>New videos? Start with step 1. Saved reviews? Go straight to step 4. Keep the launcher open.</p>
@@ -113,15 +113,22 @@ details select{flex-basis:200px}
 <div class="refine pad">
 <div class="spread"><strong>Personal library</strong><button class="primary" id="refine" disabled>Refine from saved labels</button></div>
 <p class="small pad">One click learns from your checks, revisits unknowns and existing predictions, then builds a separate library. Includes saved consensus evidence. No LM Studio needed.</p>
+<label class="pad" style="display:block"><input id="adaptive" type="checkbox">Adaptive matching · separate experimental library</label>
+<p class="small">Compare different camera views across videos, check specific correction pairs and fill short gaps between matching manual checks. Includes a focused review list.</p>
 <p class="small pad" id="readyHint"></p>
 <div id="report" hidden class="pad">
 <strong>Last refinement</strong>
 <div id="totals" class="stats pad"></div>
+<div id="auditBox" hidden>
+<p class="small pad" id="audit"></p>
+<details id="tasks" class="pad"><summary id="taskCount"></summary>
+<p class="small">Optional checks from the last pass. Open a time, watch the interval and save any checks. Run adaptive matching again to refresh.</p>
+<div id="queue" class="pad"></div></details></div>
 <p id="coverage" class="small pad"></p>
 <details class="pad"><summary>Which labels can run automatically?</summary>
-<p class="small">Each label needs at least 20 independent time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.</p>
+<p class="small">Each label needs at least 20 distinct time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.</p>
 <div id="rules"></div>
-<p class="small pad">Local decision log · handy_cache/refinement.json</p></details>
+<p class="small pad">Local decision log · handy_cache/<span id="logName">refinement.json</span></p></details>
 </div></div>
 <details class="pad"><summary>Review suggestions · accuracy on held-out videos</summary>
 <p class="small" id="metrics"></p><p class="small" id="comparison"></p>
@@ -166,6 +173,8 @@ function duration(seconds){
 function learning(busy){
   const r=state.learning||{}, eligible=r.eligible||[];
   $("jump").hidden=$("learning").hidden=!state.cache;
+  $("adaptive").disabled=busy;
+  $("refine").textContent=$("adaptive").checked?"Build adaptive library":"Refine from saved labels";
   $("refine").disabled=busy||!state.cache||!state.device;
   $("readyHint").textContent=!state.device?"Install the local classifier using Advanced options → Repair / switch.":
     "Uses all saved videos. The first pass may take time to read missing frames. Your labels and original exports stay unchanged.";
@@ -173,6 +182,26 @@ function learning(busy){
   $("report").hidden=!report;
   if(report){
     const c=report.counts;
+    $("auditBox").hidden=!report.adaptive;
+    $("logName").textContent=report.adaptive?"adaptive.json":"refinement.json";
+    if(report.adaptive){
+      const a=report.audit;
+      $("audit").textContent=(c.bridged||0)+" short gaps filled. "+(a.tested?
+        "On "+a.tested+" checked examples from videos excluded from both training and threshold selection, visual rules alone changed "+a.changed+" decisions. Correct before and after · "+a.before+" → "+a.after+". Fixed "+a.gained+" · lost "+a.lost+" · unresolved "+a.unresolved+".":
+        "A separate accuracy comparison needs four distinct checked sources and usable original predictions. No accuracy estimate yet.");
+      const sparse=Object.entries(report.support).filter(([name,n])=>n<3).sort((a,b)=>a[1]-b[1]);
+      if(sparse.length)$("audit").textContent+=" For more coverage, check these labels in other videos · "+sparse.slice(0,4).map(([name,n])=>name+" ("+n+"/3 sources)").join(", ")+".";
+      $("taskCount").textContent="Suggested checks · "+report.queue.length;
+      $("tasks").hidden=!report.queue.length;
+      $("queue").replaceChildren();
+      for(const q of report.queue){
+        const row=document.createElement("p"), a=document.createElement("a");
+        a.href="/?"+new URLSearchParams({v:q.video,at:q.start});a.target="_blank";a.rel="noopener";
+        a.textContent=q.video+" · "+Math.floor(q.start/60)+":"+String(Math.floor(q.start%60)).padStart(2,"0");
+        row.append(a," · "+q.current+(q.candidate?" vs "+q.candidate:" · unresolved"));
+        $("queue").append(row);
+      }
+    }
     $("totals").replaceChildren();
     for(const [name,n] of [["Checked examples",report.examples],["Unknowns filled",c.filled],["Predictions revised",c.replaced]]){
       const d=document.createElement("div"),b=document.createElement("b");
@@ -181,13 +210,13 @@ function learning(busy){
     $("coverage").textContent=(report.tested?
       "Before applying thresholds, "+report.correct+" of "+report.offered+" strong matches were correct on "+report.tested+" held-out examples. ":
       "More examples needed. Check at least two different labels across several unrelated videos. ")+
-      (report.eligible.length?report.eligible.length+" labels qualified. ":"No personal changes qualified yet. Saved consensus still applies. ")+
+      (report.eligible.length?report.eligible.length+" labels qualified. ":"No cross-video rules qualified yet. Saved consensus still applies. ")+
       (c.deferred||0)+" strong disagreements left unchanged. "+(c.missing?c.missing+" missing features. Reconnect the original videos and refine again.":"");
     $("rules").replaceChildren();
     for(const [label,r] of Object.entries(report.labels)){
       const line=document.createElement("p");line.className="small";
       line.textContent=label+" · "+r.hits+"/"+r.blocks+" correct across "+r.sources+" sources · "+
-        (r.replace?"Fill and revise":r.eligible?"Fill unknowns":"Needs more evidence");
+        (r.replace?(r.replace_from?"Can revise "+r.replace_from.join(", "):"Fill and revise"):r.eligible?"Fill unknowns":"Needs more evidence");
       $("rules").append(line);
     }
   }
@@ -324,7 +353,7 @@ async function run(action){
   if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
   pending=true;warn("");render();
   try{
-    await request(action,{consensus:$("consensus").checked,shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
+    await request(action,{adaptive:$("adaptive").checked,consensus:$("consensus").checked,shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
        window:$("window").value,fast:$("fast").checked,recheck:$("recheck").checked,device:$("device").value});
     await refresh();
     if(action==="recover")await listVideos();
@@ -332,7 +361,7 @@ async function run(action){
   }catch(e){warn(e)}finally{pending=false;render()}
 }
 for(const id of ["train","build","benchmark","repair","stop","learn","refine"])$(id).onclick=()=>run(id);
-for(const id of ["window","model","fast","recheck","consensus"])$(id).oninput=render;
+for(const id of ["window","model","fast","recheck","consensus","adaptive"])$(id).oninput=render;
 function folderNote(message,kind=""){
   $("folderResult").textContent=message;
   $("folderResult").className="small "+kind;

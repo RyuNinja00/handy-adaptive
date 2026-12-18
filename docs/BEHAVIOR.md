@@ -24,3 +24,11 @@ Explicit desktop action only. The separate motion_library.refined.json combines 
 Quick review is an optional short list. The full review and bulk controls remain available outside filters. Compare models can now look in subdirectories for a unique same-name video with a matching script fingerprint when direct lookup fails. It continues to send benchmark frames to the selected server. No stored paths are rewritten.
 
 Run tests/trainer_refine.py for grouping, held-out qualification, precedence, unknowns, changed media, interruption, repeatability, rollback, custom acts and cold starts. Scores use checked examples filtered by availability and bounded samples. Selection bias and correlated frames can make calibration optimistic. The conservative rules can leave many categories unqualified. See TRAINING.md for the controls and thresholds.
+
+## 0.23.0 adaptive matching
+
+This opt-in desktop action writes motion_library.adaptive.json and a private handy_cache/adaptive.json. The existing refinement action is still available. Both actions fill missing local visual features. No original labels are overwritten and no automatic output becomes a training target. Reimport a previous library to roll back.
+
+The new matcher compares individual source examples, checks near rivals, and calibrates changes by original and proposed label. A single-gap rule requires matching adjacent manual checks and independent frame evidence. A nested holdout comparison evaluates only the visual rule against stored answers. The report separates errors introduced, errors fixed and abstentions. See TRAINING.md for sample limits and failure modes.
+
+Run tests/trainer_adaptive.py for rare views, competing evidence, paired corrections, time-block errors, independent thresholds, gap guards, offline export and report separation. tests/desktop.py also exercises adaptive mode in the installed archive.

@@ -187,9 +187,13 @@ def worker(job):
                 return None
             args.specialist.score(frames)
             return getattr(args.specialist, "descriptor", None)
-        report = refine.run(t, CACHE, OUT.with_name("motion_library.refined.json"),
-                            new_memory(), emit, extract, job.get("taste"))
-        t.write_json(str(CACHE / "refinement.json"), report, indent=1)
+        adaptive = job.get("adaptive", False)
+        output = "motion_library.adaptive.json" if adaptive else "motion_library.refined.json"
+        report = refine.run(t, CACHE, OUT.with_name(output), new_memory(), emit, extract,
+                            job.get("taste"), adaptive=adaptive)
+        if adaptive:
+            report["queue"] = sorted(report["queue"], key=lambda r:(-r["priority"],r["rank"],r["video"]))[:12]
+        t.write_json(str(CACHE / ("adaptive.json" if adaptive else "refinement.json")), report, indent=1)
         return
     if job["action"] == "benchmark":
         emit("Comparing both predictions on checked labels...")
@@ -366,6 +370,7 @@ class Desktop:
             if action == "train" or (action == "benchmark" and folder):
                 folder = t.normalize_folder(folder)
             job = dict(action=action, window=window, fast=obj.get("fast") is True,
+                       adaptive=action=="refine" and obj.get("adaptive") is True,
                        consensus=obj.get("consensus") is True and action in ("train", "benchmark", "build"),
                        shortcut=action=="train" and obj.get("shortcut") is True,
                        recheck=bool(obj.get("recheck")), key=key, folder=folder,
@@ -449,12 +454,15 @@ class Desktop:
                 self.launch(job)
                 if self.stop.exists():
                     raise t.StopRequested()
-                report = json.loads((CACHE / "refinement.json").read_text(encoding="utf-8"))
+                adaptive = job.get("adaptive", False)
+                log = CACHE / ("adaptive.json" if adaptive else "refinement.json")
+                report = json.loads(log.read_text(encoding="utf-8"))
                 report.pop("decisions", None)
                 self.refinement = report
-                self.output = OUT.with_name("motion_library.refined.json")
+                self.output = OUT.with_name("motion_library.adaptive.json" if adaptive else "motion_library.refined.json")
                 counts = report["counts"]
-                return self.update(f"Refined library ready. Personal matches filled {counts.get('filled', 0)} unknowns "
+                mode = "Adaptive" if adaptive else "Refined"
+                return self.update(f"{mode} library ready. Personal matches filled {counts.get('filled', 0)} unknowns "
                                    f"and revised {counts.get('replaced', 0)} predictions. Import {self.output.name}.",
                                    100, "built")
             consensus = job.get("consensus", False)

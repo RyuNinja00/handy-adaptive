@@ -11,6 +11,18 @@
 5. **Review labels** opens a new tab. Watch a few intervals, check correct labels, fix errors and click **Save**. Return to the trainer tab and click **Build library**. Use **Show in folder** to find the result.
 6. In Marinara, open **Handy Adaptive** settings, click **Import motion_library.json** and select that file. Choose **Exit** in the trainer when finished.
 
+### Adaptive matching
+
+In step 4 select **Adaptive matching** and click **Build adaptive library**. This is optional and starts off. It uses saved labels across the full cache, including partial analyses, and includes saved consensus. The local classifier can read missing features from accessible videos. LM Studio is unnecessary. Import **motion_library.adaptive.json** to try the result. Reimport any previous library to roll back. Your normal, consensus and refined exports stay in place. Uncheck Adaptive matching for the previous refinement method.
+
+**What to check next.** Read the source counts and open **Suggested checks**. Each link opens the review page at a selected interval. Watch before checking or correcting it. Save, then close that review tab before opening another one. Repeat the adaptive build to update the list. Up to 12 suggestions span different videos, with up to three per file and visual and time spacing within each file. Conflicting answers and unresolved intervals take priority. Also include some ordinary examples when teaching to avoid a sample dominated by difficult cases.
+
+**Matching across videos.** The closest checked example in each independent source votes separately. Matching requires two sources within 22% bit distance and a gap of at least 6 percentage points between the second match and the nearest competing label. The trainer tries stricter margins if needed. At least 20 time blocks across three sources must meet 95% precision overall and 90% within each contributing source. A block counts as incorrect if any accepted prediction for that label in it is incorrect. Replacing a known answer also requires five successful corrections from that specific old label to the proposed one across two or more sources, with no observed losses for that pair at the selected margin. The trainer groups duplicate scripts and known media identities. It can still miss duplicates with different identifiers.
+
+**Short gaps.** For an isolated unresolved interval of 2 to 3.1 seconds, adaptive matching can use two immediately adjacent manual labels. They must agree, both visual signatures must be close, and the saved contacts and specialist votes must support the result. Additional checks apply to disputed subtypes. This path can work even with a single reviewed video. Automatic answers cannot extend a chain.
+
+**Understanding the report.** For four or more checked source groups, a second evaluation fits visual rules and thresholds without any of the test videos. It compares eligible saved predictions with the adaptive visual rules on the same checked examples, including usable unknowns. Outdated or unavailable original answers cannot be scored. This is a diagnostic for the visual rules only. It does not measure the complete export, temporal gap filling or your future accuracy. Both calibration and testing use bounded samples. The local file `handy_cache/adaptive.json` records decisions, evidence and suggested checks. Keep it private.
+
 ### Refine from saved labels
 
 1. Save your checks in **Review labels**. For short sessions use **Quick review** to pick up to 12 spaced rows per video, including disagreements, unfamiliar views and ordinary examples. Similar cached views are grouped. Check correct predictions too. Use several unrelated videos per label.

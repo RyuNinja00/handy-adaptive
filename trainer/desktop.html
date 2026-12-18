@@ -44,16 +44,25 @@ label,.small,summary,.ghost,footer{font-size:14px}
 progress{accent-color:var(--pink);width:100%;display:block;height:10px;margin:10px 0}
 [hidden]{display:none!important}
 footer{margin-top:17px}
+.refine{padding:16px;background:#121b20;border:1px solid #31554e;border-radius:12px;overflow-wrap:anywhere}
+#refine{background:var(--green);color:#092d24}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stats b{display:block;font-size:20px;color:var(--green)}
+.stats div{font-size:13px;color:var(--sub)}
+#rules p{padding:7px 0;border-bottom:1px solid var(--line)}
+#learning{overflow-wrap:anywhere}
+.spread{flex-wrap:wrap}
 details .row{flex-wrap:wrap}
 details select{flex-basis:200px}
 @media(max-width:560px){.block{padding:16px}.spread{align-items:stretch;flex-direction:column}.row{flex-wrap:wrap}button{white-space:normal}.row input,.row select{flex-basis:140px}h1{margin-top:18px}}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.21.0</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.22.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
-<p>Start with a few matching pairs. Keep the launcher window open while you work.</p>
+<p>New videos? Start with step 1. Saved reviews? Go straight to step 4. Keep the launcher open.</p>
+<p class="pad" id="jump" hidden><a href="#learning">Go to saved reviews and refinement ↓</a></p>
 <section>
 <div class="block">
 <h2><span class="num">1</span>Choose a folder</h2>
@@ -83,8 +92,8 @@ details select{flex-basis:200px}
 <p class="small">Repair reinstalls dependencies and verifies weights. CPU leaves GPU memory for LM Studio.</p>
 <div class="pad"><label><input id="shortcut" type="checkbox">Skip LM Studio on validated visual matches</label></div>
 <p class="small" id="route">Requires strong matches across several videos. Depth and position always use full verification.</p>
-<button class="pad" id="benchmark">Benchmark checked labels</button>
-<p class="small">Compare the initial model with hybrid results after saving checked rows.</p>
+<button class="pad" id="benchmark">Compare models on checked labels</button>
+<p class="small">Runs fresh LM Studio checks on accessible videos. This measures the model pipeline. Personal learning is evaluated in step 4.</p>
 </details>
 </div>
 </section>
@@ -95,24 +104,39 @@ details select{flex-basis:200px}
 <p id="phase" class="small"></p><p id="speed" class="small"></p>
 </div></div>
 <section class="block">
-<div class="spread"><h2><span class="num">4</span>Review and export</h2>
-<div class="row"><button id="review" disabled>Review labels</button><button id="build" disabled>Build library</button></div></div>
-<p class="small pad">Review is optional. Build uses all saved training in this installation, including partial analyses.</p>
+<div class="spread"><h2><span class="num">4</span>Review and refine</h2>
+<div class="row"><button id="review" disabled>Review labels</button></div></div>
+<p class="small pad">Save a few checks in Review labels, then return here. Try Quick review for up to 12 varied examples per video.</p>
 <section class="block" id="learning" hidden>
-<div class="spread"><strong>Visual learning</strong><button id="learn" hidden>Learn saved labels</button></div>
+<div class="spread"><strong>Saved examples</strong><button id="learn" hidden>Fill missing examples</button></div>
 <p id="examples" class="small"></p><p id="learnStatus" class="small"></p>
-<details class="pad"><summary>Accuracy on held-out videos</summary>
+<div class="refine pad">
+<div class="spread"><strong>Personal library</strong><button class="primary" id="refine" disabled>Refine from saved labels</button></div>
+<p class="small pad">One click learns from your checks, revisits unknowns and existing predictions, then builds a separate library. Includes saved consensus evidence. No LM Studio needed.</p>
+<p class="small pad" id="readyHint"></p>
+<div id="report" hidden class="pad">
+<strong>Last refinement</strong>
+<div id="totals" class="stats pad"></div>
+<p id="coverage" class="small pad"></p>
+<details class="pad"><summary>Which labels can run automatically?</summary>
+<p class="small">Each label needs at least 20 independent time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.</p>
+<div id="rules"></div>
+<p class="small pad">Local decision log · handy_cache/refinement.json</p></details>
+</div></div>
+<details class="pad"><summary>Review suggestions · accuracy on held-out videos</summary>
 <p class="small" id="metrics"></p><p class="small" id="comparison"></p>
 <p class="small">Each test excludes the entire video from learning. Checked examples can favor difficult scenes. A missing suggestion counts as a miss.</p>
 <p class="small" id="labelCounts"></p></details>
 </section>
-<details class="pad" id="resolve" hidden><summary>Fix unknown labels</summary>
+<details class="pad" id="resolve" hidden><summary>Optional · retry one video</summary>
 <p class="small pad">Save and close any open review tab first. Choose one saved video. Both steps keep accepted labels and your edits.</p>
 <div class="row pad"><select id="savedVideo" aria-label="Saved video"></select><button id="listVideos">Refresh list</button></div>
 <p class="small" id="eligible"></p>
-<div class="row pad"><button id="recover">Recover saved labels</button><button id="retryUnknown">Retry remaining unknowns</button></div>
-<p class="small pad">Recover uses saved evidence only. Mixed or hidden depth stays separate as oral_unspecified. Retry reads new frames from the original video and uses the selected model. The first attempt saves a backup.</p>
+<div class="row pad"><button id="recover">Use saved contact evidence</button><button id="retryUnknown">Retry unknowns in LM Studio</button></div>
+<p class="small pad">Saved contact evidence can assign oral_unspecified when depth is unclear. For a chance at a more specific label, retry first. Retry uses new frames and skips resolved intervals. These tools update the saved analysis and keep an initial backup.</p>
 </details>
+<div class="spread pad"><strong>Other exports</strong><button id="build" disabled>Build library</button></div>
+<p class="small">Use this for a standard or consensus export without personal corrections. All exports use the full cache, including partial analyses.</p>
 <div id="result" hidden><p class="pad small" id="path"></p><button class="pad" id="show">Show in folder</button></div>
 </section>
 <footer>Frames go to LM Studio on this computer (port 1234). The trainer remembers your folder, model and interval locally.</footer>
@@ -141,7 +165,32 @@ function duration(seconds){
 }
 function learning(busy){
   const r=state.learning||{}, eligible=r.eligible||[];
-  $("learning").hidden=!state.cache;
+  $("jump").hidden=$("learning").hidden=!state.cache;
+  $("refine").disabled=busy||!state.cache||!state.device;
+  $("readyHint").textContent=!state.device?"Install the local classifier using Advanced options → Repair / switch.":
+    "Uses all saved videos. The first pass may take time to read missing frames. Your labels and original exports stay unchanged.";
+  const report=state.refinement;
+  $("report").hidden=!report;
+  if(report){
+    const c=report.counts;
+    $("totals").replaceChildren();
+    for(const [name,n] of [["Checked examples",report.examples],["Unknowns filled",c.filled],["Predictions revised",c.replaced]]){
+      const d=document.createElement("div"),b=document.createElement("b");
+      b.textContent=n||0;d.append(b,name);$("totals").append(d);
+    }
+    $("coverage").textContent=(report.tested?
+      "Before applying thresholds, "+report.correct+" of "+report.offered+" strong matches were correct on "+report.tested+" held-out examples. ":
+      "More examples needed. Check at least two different labels across several unrelated videos. ")+
+      (report.eligible.length?report.eligible.length+" labels qualified. ":"No personal changes qualified yet. Saved consensus still applies. ")+
+      (c.deferred||0)+" strong disagreements left unchanged. "+(c.missing?c.missing+" missing features. Reconnect the original videos and refine again.":"");
+    $("rules").replaceChildren();
+    for(const [label,r] of Object.entries(report.labels)){
+      const line=document.createElement("p");line.className="small";
+      line.textContent=label+" · "+r.hits+"/"+r.blocks+" correct across "+r.sources+" sources · "+
+        (r.replace?"Fill and revise":r.eligible?"Fill unknowns":"Needs more evidence");
+      $("rules").append(line);
+    }
+  }
   $("learn").hidden=!r.missing||!state.device;
   $("learn").disabled=busy;
   const count=(n,word)=>(n||0)+" "+word+(n===1?"":"s");
@@ -270,6 +319,7 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!pending)
 window.addEventListener("focus",()=>{if(!pending&&!state.busy&&state.cache)refresh()});
 async function run(action){
   if(pending)return;
+  if(action==="refine")$("status").scrollIntoView({block:"center"});
   if(action==="repair"&&!confirm("Install or repair the selected classifier and video tools? This may download several GB."))return;
   if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
   pending=true;warn("");render();
@@ -281,7 +331,7 @@ async function run(action){
     if(action!=="stop")$("status").scrollIntoView({block:"nearest"});
   }catch(e){warn(e)}finally{pending=false;render()}
 }
-for(const id of ["train","build","benchmark","repair","stop","learn"])$(id).onclick=()=>run(id);
+for(const id of ["train","build","benchmark","repair","stop","learn","refine"])$(id).onclick=()=>run(id);
 for(const id of ["window","model","fast","recheck","consensus"])$(id).oninput=render;
 function folderNote(message,kind=""){
   $("folderResult").textContent=message;

@@ -1,5 +1,14 @@
 Handy Adaptive trainer  |  Windows
 
+Already have saved labels?
+Close the old trainer, back up your folder and extract the update over it.
+Keep handy_cache and .hybrid. Open Start Trainer.bat. In step 4 click
+Refine from saved labels. Import motion_library.refined.json in Handy
+Adaptive. Repeat after saving more checks or adding more videos.
+No LM Studio connection is needed for refinement. Keep videos connected
+for missing frames. Reimport your original library to switch back.
+
+First installation
 1. Right-click the ZIP and choose Extract All. Open the extracted folder.
 2. In LM Studio, load your vision model and start the server under Developer
    on port 1234. Leave LM Studio running.
@@ -13,7 +22,7 @@ Handy Adaptive trainer  |  Windows
 6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
    and select the file you just built. Use Exit on the trainer page when done.
 
-Optional automatic mode for version 0.21.0
+Optional automatic mode for version 0.22.0
 Enable Automatic consensus for unresolved intervals before training.
 Skip step 5 and choose Build consensus library. For existing hybrid training
 you can build immediately, offline. Import motion_library.consensus.json
@@ -38,17 +47,17 @@ For a quicker first pass, try Fast classifier under Advanced options.
 It skips mirrored copies of frames and may change scores.
 
 Visual learning is automatic. In Review labels, choose Best to teach first,
-check or correct rows you have watched, then click Save. Look under Visual
-learning on the trainer page to see how many examples are ready. Keep
-the original videos accessible for older labels. Click Learn saved labels
+check or correct rows you have watched, then click Save. Look under Saved
+examples on the trainer page to see how many examples are ready. Keep
+the original videos accessible for older labels. Click Fill missing examples
 to process those now, or let the next training run pick them up.
 
 Try Broad suggestions in Review labels. Watch the interval before accepting
 a suggestion. Click Save to keep your choices. No model run is required.
 
-Many unknowns? Save and close the review tab. Under Review and export,
-open Fix unknown labels and choose the video. Try Recover saved labels
-first. Retry remaining unknowns uses new frames. Reopen Review labels.
+Many unknowns? Save and close the review tab. Under Review and refine,
+open Optional · retry one video and choose the video. Try Use saved contact evidence
+first. Retry unknowns in LM Studio uses new frames. Reopen Review labels.
 
 Upgrading from a previous trainer? Keep the old installation as a backup.
 To reuse checked labels, copy the old handy_cache folder beside Start Trainer

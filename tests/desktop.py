@@ -89,7 +89,11 @@ def check_page(package, videos, url):
         tab = popup.value
         tab.wait_for_selector("#nUnknown")
         assert "2 unknown" in tab.inner_text("#nUnknown")
+        tab.check("#quick")
+        assert tab.is_disabled("#checkall")
+        assert tab.locator("#rows .row").count() == 1
         tab.check("#unknownOnly")
+        assert not tab.is_checked("#quick")
         assert tab.is_disabled("#checkall")
         assert not tab.locator("#rows").get_by_text("model 0%", exact=True).count()
         tab.select_option("select[data-act='0']", "doggy")
@@ -150,6 +154,14 @@ def check_page(package, videos, url):
         p.wait_for_function("!state.busy && !pending && state.output.endsWith('motion_library.consensus.json')")
         assert (package/"motion_library.json").read_bytes() == before
         assert "doggy" in json.loads((package/"motion_library.consensus.json").read_text())["acts"]
+        cache_before = (package/"handy_cache"/"fixture.analysis.json").read_bytes()
+        p.click("#refine")
+        p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.output.endsWith('motion_library.refined.json'))")
+        assert p.is_visible("#report"), p.inner_text("#message")
+        assert "doggy" in json.loads((package/"motion_library.refined.json").read_text())["acts"]
+        assert (package/"handy_cache"/"fixture.analysis.json").read_bytes()==cache_before
+        assert (package/"motion_library.json").read_bytes()==before
+        assert "No personal changes qualified" in p.inner_text("#coverage")
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors

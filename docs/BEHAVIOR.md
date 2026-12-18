@@ -16,3 +16,11 @@ The optional export accepts only unresolved, valid hybrid results with four agre
 Build uses stored evidence, skips manual and known labels for recovery, and isolates new motion phrases with distinct IDs. Normal library limits and ratings still apply. Desktop writes motion_library.consensus.json with a one-step backup. Clear the checkbox to build normally or reimport the original library. No schema conversion or deletion is required.
 
 Run python3 tests/preservation.py and python3 tests/trainer_consensus.py, then the full suite and archive check. The paired benchmark reports exact and parent accuracy on checked intervals, new predictions separately, and anonymous per-video results. Sampling is balanced by label up to the requested maximum. A repeated read by the same models can repeat their mistakes. A controlled benchmark with representative checked media is needed before changing defaults.
+
+## 0.22.0 personal refinement
+
+Explicit desktop action only. The separate motion_library.refined.json combines the saved consensus path with validated personal suggestions on unchecked intervals. Each run refits from the saved manual labels and leaves all analyses and earlier export types untouched. Reimport an earlier library to roll back. The derived visual SQLite cache and private handy_cache/refinement.json stay local. The report lists each auto change and its supporting label calibration. No training on pseudo-labels, model downloads, new inference provider or device changes in this action.
+
+Quick review is an optional short list. The full review and bulk controls remain available outside filters. Compare models can now look in subdirectories for a unique same-name video with a matching script fingerprint when direct lookup fails. It continues to send benchmark frames to the selected server. No stored paths are rewritten.
+
+Run tests/trainer_refine.py for grouping, held-out qualification, precedence, unknowns, changed media, interruption, repeatability, rollback, custom acts and cold starts. Scores use checked examples filtered by availability and bounded samples. Selection bias and correlated frames can make calibration optimistic. The conservative rules can leave many categories unqualified. See TRAINING.md for the controls and thresholds.

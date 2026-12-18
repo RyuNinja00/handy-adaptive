@@ -175,6 +175,22 @@ def worker(job):
                               window=job["window"], fast=job["fast"], no_system=job["no_system"], frames=4, width=640, recheck=job["recheck"],
                               hybrid=True, script=None, labels_csv=None, labels=None, vlm_notes=False,
                               report=job.get("report"), per_label=10, consensus=job.get("consensus", False))
+    if job["action"] == "refine":
+        import refine
+        def extract(video, w):
+            if not getattr(args, "specialist", None):
+                emit("Loading local classifier for missing frames")
+                t.load_specialist(args)
+            frames = t.grab_many(video, [w["start"]+(w["end"]-w["start"])*f
+                                         for f in (.125, .375, .625, .875)], 640)
+            if len(frames) != 4 or not all(frames):
+                return None
+            args.specialist.score(frames)
+            return getattr(args.specialist, "descriptor", None)
+        report = refine.run(t, CACHE, OUT.with_name("motion_library.refined.json"),
+                            new_memory(), emit, extract, job.get("taste"))
+        t.write_json(str(CACHE / "refinement.json"), report, indent=1)
+        return
     if job["action"] == "benchmark":
         emit("Comparing both predictions on checked labels...")
         t.benchmark(args)
@@ -238,6 +254,7 @@ def child():
 class Desktop:
     def __init__(self):
         self.output = OUT
+        self.refinement = None
         self.token = secrets.token_urlsafe(32)
         self.stop = HOME / ("stop-" + self.token[:12])
         self.lock = threading.RLock()
@@ -278,6 +295,7 @@ class Desktop:
         with self.lock:
             return dict(**self.phase, stage_age=int(time.monotonic()-self.updated),
                         busy=self.busy, device=self.device, cache=any(CACHE.glob("*.analysis.json")),
+                        refinement=self.refinement,
                         learning=self.memory.report if self.memory else {}, learning_error=self.learning_error,
                         output=str(self.output) if self.output.is_file() else "")
 
@@ -337,9 +355,9 @@ class Desktop:
                 self.update(f"Recovered {count} intervals as oral_unspecified from saved evidence. Reopen Review labels.",
                             100, "done")
                 return {}
-            if action == "learn" and not self.device:
+            if action in ("learn", "refine") and not self.device:
                 raise ValueError("Install the frame classifier first.")
-            if action not in ("train", "benchmark", "build", "repair", "retry-unknown", "learn"):
+            if action not in ("train", "benchmark", "build", "repair", "retry-unknown", "learn", "refine"):
                 raise ValueError("Unknown operation.")
             window = int(obj.get("window", 3))
             if window not in (3, 5, 10):
@@ -406,25 +424,39 @@ class Desktop:
         try:
             self.perform(job)
         except t.StopRequested:
-            self.update("Stopped. Click Learn saved labels to resume." if job["action"] == "learn"
+            self.update("Stopped. Click Fill missing examples to resume." if job["action"] == "learn"
                         else "Stopped. Choose the same settings and start again to resume.", state="paused")
         except (Exception, SystemExit) as exc:
             self.update(str(exc), state="error")
         finally:
             with self.lock:
                 self.device = ready()
-                if job["action"] in ("learn", "train", "retry-unknown"):
+                if job["action"] in ("learn", "train", "retry-unknown", "refine"):
                     self.learn()
                 self.busy = False
                 self.stop.unlink(missing_ok=True)
 
     def perform(self, job):
         action, folder = job["action"], job["folder"]
-        if action == "build":
+        if action in ("build", "refine"):
             self.update("Building the library from saved training...", state="building")
             taste = t.find_taste(argparse.Namespace(taste=None, cache=str(CACHE)))
             if not taste and folder and (Path(folder) / "handy-profile.json").is_file():
                 taste = str(Path(folder) / "handy-profile.json")
+            if action == "refine":
+                job.update(no_system=False, key="", fast=False, taste=taste)
+                self.update("Learning from your saved checks…")
+                self.launch(job)
+                if self.stop.exists():
+                    raise t.StopRequested()
+                report = json.loads((CACHE / "refinement.json").read_text(encoding="utf-8"))
+                report.pop("decisions", None)
+                self.refinement = report
+                self.output = OUT.with_name("motion_library.refined.json")
+                counts = report["counts"]
+                return self.update(f"Refined library ready. Personal matches filled {counts.get('filled', 0)} unknowns "
+                                   f"and revised {counts.get('replaced', 0)} predictions. Import {self.output.name}.",
+                                   100, "built")
             consensus = job.get("consensus", False)
             dest = OUT.with_name("motion_library.consensus.json") if consensus else OUT
             summary = t.build(argparse.Namespace(analyses=[str(CACHE)], out=str(dest), consensus=consensus,
@@ -512,7 +544,7 @@ class Desktop:
                                f"{results['first_pass']['accuracy']:.0%} to {results['accuracy']:.0%}. "
                                f"Hybrid coverage {results['coverage']:.0%}. Details in {job['report']}", 100, "compared")
         note = f" {len(skipped)} skipped. See handy_cache/unpaired.txt." if skipped else ""
-        next_step = "Build library to include automatic decisions." if job.get("consensus") else "Review and save your corrections next."
+        next_step = "Build the consensus library or refine using your saved checks." if job.get("consensus") else "Review and save your corrections next."
         self.update(f"Finished {len(job['pairs'])} pair(s). {done} already trained.{note} {next_step}",
                     100, "done")
 

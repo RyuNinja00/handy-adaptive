@@ -99,6 +99,7 @@
   <section class="card">
     <div class="rowsbar">
       <label><input type="checkbox" id="attnfirst"> Needs a look first</label>
+      <label title="Up to 12 varied unchecked rows, prioritizing disagreements and unfamiliar scenes"><input type="checkbox" id="quick"> Quick review <span id="quickCount"></span></label>
       <label title="Prioritize disagreements, uncertainty and unfamiliar scenes across the video"><input type="checkbox" id="teach"> Best to teach first</label>
       <label><input type="checkbox" id="hideidle" checked> Hide still parts</label>
       <span class="grow"></span>
@@ -146,14 +147,14 @@ async function loadList(selectId) {
   list = await api('/api/videos');
   const sel = $('#videos');
   if (!list.length) { $('#main').innerHTML = '<div class="empty card">No trained videos yet. Run the trainer first.</div>'; return; }
-  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.reviewed ? ' ✓' : ''}${!v.video ? ' (video deleted)' : ''}${v.unsure ? ` · ${v.unsure} unsure` : ''}${!v.complete ? ' · unfinished' : ''}</option>`).join('');
+  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.reviewed ? ' ✓' : ''}${!v.video ? ' (video unavailable)' : ''}${v.unsure ? ` · ${v.unsure} unsure` : ''}${!v.complete ? ' · unfinished' : ''}</option>`).join('');
   sel.value = selectId && list.some((v) => v.id === selectId) ? selectId : list[0].id;
   await loadVideo(sel.value);
 }
 
 async function loadVideo(id) {
   data = await api('/api/video/' + encodeURIComponent(id));
-  $('#broadOnly').checked = false;
+  $('#quick').checked = $('#broadOnly').checked = false;
   $('#checkall').disabled = $('#unknownOnly').checked;
   rows = data.segments.map((s) => ({ ...s, checked: s.source === 'manual' }));
   dirty = false; $('#save').disabled = true;
@@ -166,7 +167,7 @@ function setupMedia() {
   const stage = $('#stage'); stage.innerHTML = ''; clearInterval(frameTimer); media = null; frameT = 0;
   if (!data.video) {
     mode = 'none';
-    stage.innerHTML = '<div id="nomedia">This video has been deleted from the training folder.<br>You can still correct its labels using the notes and the stroke timeline.</div>';
+    stage.innerHTML = '<div id="nomedia">The video is unavailable. Check whether it has been deleted, moved or disconnected.<br>You can still correct its labels using the notes and the stroke timeline.</div>';
     return;
   }
   mode = 'video';
@@ -269,7 +270,7 @@ function teachingScore(r) {
 function renderRows() {
   const info=data.learning;
   $('#learned').textContent=info?"Visual memory · "+info.examples+" example"+(info.examples===1?"":"s")+" from "+info.videos+" video"+(info.videos===1?"":"s")+". "+
-    (info.missing?info.missing+" need frames. Use Learn saved labels on the trainer page.":"Review a suggestion before using it. Only checked rows teach the model."):"";
+    (info.missing?info.missing+" need frames. Use Refine from saved labels on the trainer page.":"Review a suggestion before using it. Only checked rows teach the model."):"";
   const box = $('#rows'), hideIdle = $('#hideidle').checked, attnFirst = $('#attnfirst').checked;
   const unresolved = rows.filter(r => r.act === 'unknown');
   $('#nBroad').textContent = 'Broad suggestions (' + unresolved.filter(r=>r.broad && !r.checked).length + ')';
@@ -282,11 +283,12 @@ function renderRows() {
   $('#reasons').replaceChildren(...[...reasons].sort((a,b)=>b[1]-a[1]).map(([reason,n])=>{
     const line=document.createElement('div'); line.textContent=n+' × '+reason; return line;
   }));
+  $('#quickCount').textContent='('+rows.filter(r=>r.practice&&!r.checked).length+')';
   let order = rows.map((r, i) => i).filter((i) => !(hideIdle && rows[i].act === 'idle') &&
-      (!$('#unknownOnly').checked || rows[i].act === 'unknown') &&
+      (!$('#quick').checked || rows[i].practice) && (!$('#unknownOnly').checked || rows[i].act === 'unknown') &&
       (!$('#broadOnly').checked || (rows[i].act === 'unknown' && rows[i].broad && !rows[i].checked)));
   if (attnFirst) order.sort((a, b) => (rows[b].attention.length - rows[a].attention.length) || a - b);
-  if($('#teach').checked){
+  if($('#teach').checked || $('#quick').checked){
     // Start with one candidate per 15 seconds to avoid a run of near duplicates.
     order.sort((a,b)=>teachingScore(rows[b])-teachingScore(rows[a]) || a-b);
     const bins=new Set(), first=[], rest=[];
@@ -310,7 +312,7 @@ function renderRows() {
       <span class="time" data-seek="${i}" title="Jump here">${fmt(r.start)}–${fmt(r.end)}</span>
       ${idle ? '<span class="hint">still / no strokes</span>' : `<select data-act="${i}" title="Act">${actOptions(r.act)}</select>`}
       ${idle ? '<span></span>' : `<span class="tools"><label class="check ${r.checked ? 'on' : ''}" title="Checked: saved as your label"><input type="checkbox" data-check="${i}" ${r.checked ? 'checked' : ''} hidden>✓ ${r.checked ? 'checked' : 'check'}</label>
-        <button data-merge="${i}" title="Merge with the next row" ${!$('#unknownOnly').checked && !$('#broadOnly').checked && i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
+        <button data-merge="${i}" title="Merge with the next row" ${!$('#quick').checked && !$('#unknownOnly').checked && !$('#broadOnly').checked && i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
       <div class="meta">${broad}${match}${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
       ${idle ? '' : `<input type="text" class="notes" data-notes="${i}" value="${esc(r.notes)}" placeholder="Notes: what's happening (helps the AI)">`}
     </div>`;
@@ -358,7 +360,7 @@ function merge(i) {
 }
 function step(dir) {
   const t = now(), vis = rows.map((r, i) => i).filter((i) => rows[i].act !== 'idle' &&
-      (!$('#unknownOnly').checked || rows[i].act === 'unknown') &&
+      (!$('#quick').checked || rows[i].practice) && (!$('#unknownOnly').checked || rows[i].act === 'unknown') &&
       (!$('#broadOnly').checked || (rows[i].act === 'unknown' && rows[i].broad && !rows[i].checked)));
   const cur = rows.findIndex((r) => t >= r.start && t < r.end);
   const target = dir > 0 ? vis.find((i) => i > cur) : [...vis].reverse().find((i) => i < cur);
@@ -417,8 +419,12 @@ $('#videos').addEventListener('change', async (e) => {
 window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('#play').onclick = togglePlay; $('#back').onclick = () => seek(now() - 2); $('#fwd').onclick = () => seek(now() + 2);
 $('#split').onclick = split; $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
-$('#broadOnly').onchange = $('#unknownOnly').onchange = () => {
-  $('#checkall').disabled = $('#unknownOnly').checked || $('#broadOnly').checked;
+$('#quick').onchange = $('#broadOnly').onchange = $('#unknownOnly').onchange = e => {
+  if(e.target.checked){
+    if(e.target.id==='quick')$('#broadOnly').checked=$('#unknownOnly').checked=false;
+    else $('#quick').checked=false;
+  }
+  $('#checkall').disabled = $('#quick').checked || $('#unknownOnly').checked || $('#broadOnly').checked;
   renderRows();
 };
 $('#teach').onchange=()=>{if($('#teach').checked)$('#attnfirst').checked=false;renderRows()};

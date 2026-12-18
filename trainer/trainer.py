@@ -1750,13 +1750,27 @@ def build(args):
     per_act, unfinished = {}, 0
     consensus = getattr(args, "consensus", False)
     additions = {}
+    refiner = getattr(args, "refiner", None)
+    if refiner:
+        import visual
+        refiner.fit(sorted(files))
     extra_seconds = 0.0
-    for path in files:
+    for file_number, path in enumerate(files, 1):
         with open(path, encoding="utf-8") as f:
             a = json.load(f)
         src = a.get("source_id") or os.path.splitext(os.path.basename(a["video"]))[0]
         if a.get("complete") is False:
             unfinished += 1
+        personal = []
+        if refiner:
+            refiner.emit(f"Checking saved predictions · video {file_number} of {len(files)}")
+            changes = refiner.apply(path, a)
+            for w in a["windows"]:
+                label = changes.get(visual.bounds(w))
+                if label and w.get("source") in ("vlm", "none"):
+                    personal.append(dict(w, act=label, confidence=.7, notes="", position="", refined=True))
+                    # Keep neighboring phrases separate and block padding across this boundary.
+                    w.update(act="unknown", confidence=0, source="refined")
         all_pts, last = [], None                      # the whole script's turning points, for context
         for w in a["windows"]:
             for p in w.get("strokes", []):
@@ -1769,13 +1783,18 @@ def build(args):
                 for w in a["windows"]]
         excluded = [(w["start"] * 1000, w["end"] * 1000) for w in sure if w["act"] in ignore]
         segments = merge_windows(sure, ignore)
+        if personal:
+            segments.extend(merge_windows(personal, ignore))
         if consensus:
             segments.extend(consensus_segments(a["windows"], ignore, additions, args.min_confidence))
         for seg in segments:
             secs = seg["end"] - seg["start"]
             if secs < 2:
                 continue
-            if consensus and seg.get("consensus"):
+            if seg.get("refined"):
+                if not seg["features"] or seg["features"].get("hold"):
+                    continue
+            elif consensus and seg.get("consensus"):
                 # Never borrow surrounding motion for inferred labels.
                 if not seg["features"] or seg["features"].get("hold"):
                     continue
@@ -1855,7 +1874,7 @@ def build(args):
         for src, s in segs:
             seg_rng = random.Random(f"{src}@{s['start']}")
             motifs = cut_motifs(s, src, seg_rng)
-            if consensus and s.get("consensus"):
+            if consensus and (s.get("consensus") or s.get("refined")):
                 for motif in motifs:
                     tag = hashlib.sha256(json.dumps([act, motif["start"], motif["strokes"]]).encode()).hexdigest()[:16]
                     motif["id"] += "~auto-" + tag
@@ -1870,6 +1889,9 @@ def build(args):
         lib["consensus"] = dict(version=CONSENSUS_VERSION, eligible_windows=additions,
                                 included_seconds=round(extra_seconds, 2))
         print(f"Consensus: {sum(additions.values())} eligible windows, {extra_seconds:.2f} usable seconds added.")
+    if refiner:
+        refiner.check()
+        lib["refinement"] = {k: v for k, v in refiner.report.items() if k != "decisions"}
     # Publish only complete files, including the one-step backup.
     dest = os.path.abspath(args.out)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest)) as tmpdir:
@@ -1879,6 +1901,8 @@ def build(args):
             backup = os.path.join(tmpdir, "previous")
             shutil.copyfile(dest, backup)
             os.replace(backup, dest + ".previous")
+        if refiner:
+            refiner.check()
         os.replace(staged, dest)
     print(f"\nWrote {args.out} ({os.path.getsize(args.out) / 1024:.0f} KB) from {len(files)} trained video(s)"
           + (f", {unfinished} not finished yet (included as far as they got)" if unfinished else "") + "\n")
@@ -1971,7 +1995,7 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    for filename in ("motion_library.consensus.json", "motion_library.json"):
+    for filename in ("motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
         try:
             with open(os.path.join(root, filename), encoding="utf-8") as f:
                 for e in json.load(f).get("acts", {}).values():
@@ -2033,6 +2057,39 @@ def unknown_reason(w):
     return reason or "No recorded reason"
 
 
+def shortlist(rows, features, limit=12):
+    """A small teaching batch. Collapse repeated views and avoid drilling a single scene."""
+    def priority(r):
+        pred = r.get("personal", {})
+        if pred.get("label") and pred["label"] != r["act"]:
+            return 5
+        if pred.get("novel"):
+            return 4
+        if r["act"] == "unknown":
+            return 3
+        if r.get("attention"):
+            return 2
+        return 1
+    candidates = [r for r in rows if r.get("source") != "manual" and r["act"] != "idle"]
+    chosen, descriptors = [], []
+    # Reserve one slot for an ordinary example to check for blind spots.
+    ranked = sorted(candidates, key=priority, reverse=True)
+    if ranked and priority(ranked[-1]) == 1:
+        ranked.insert(limit-1, ranked.pop())
+    for r in ranked:
+        if any(abs(old["start"]-r["start"]) < 12 for old in chosen):
+            continue
+        x = features.get((round(r['start']*100), round(r['end']*100)))
+        if x is not None:
+            if any((x ^ y).bit_count() < 2048*.08 for y in descriptors):
+                continue
+            descriptors.append(x)
+        r["practice"] = True
+        chosen.append(r)
+        if len(chosen) >= limit:
+            break
+
+
 def review_data(cache, training_dir, root, sid, memory=None):
     path = analysis_files(cache).get(sid)
     with open(path, encoding="utf-8") as f:
@@ -2047,7 +2104,8 @@ def review_data(cache, training_dir, root, sid, memory=None):
                      "source": g.get("source"), "notes": g.get("notes", ""), "position": g.get("position", ""),
                      "unknownReason": unknown_reason(g), "broad": broad_suggestion(g),
                      "motion": describe(g.get("features")), "evidence": evidence_text(g), "attention": attention(g, norms, acts)})
-    if memory and memory.samples:
+    features = {}
+    if memory:
         import visual
         features = memory.features(memory.source(a))
         for g in segs:
@@ -2056,6 +2114,7 @@ def review_data(cache, training_dir, root, sid, memory=None):
             pred = memory.head.predict(features.get(visual.bounds(g)))
             if pred:
                 g["personal"] = pred
+    shortlist(segs, features)
     video = find_video(a, training_dir)
     return {"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(video),
             "playable_guess": bool(video) and video.lower().endswith((".mp4", ".m4v", ".webm", ".mov", ".mkv")),
@@ -3382,14 +3441,50 @@ def parent_score(pairs):
     return score_predictions([(parent(actual), parent(pred)) for actual, pred in pairs])
 
 
+def benchmark_video(data, folder, index):
+    """Keep the old direct lookup. For nested moves verify the matching script as well."""
+    direct = find_video(data, folder)
+    if direct or not folder:
+        return direct
+    if "files" not in index:
+        files = index["files"] = {}
+        for parent, _, names in os.walk(folder):
+            if STOP.check():
+                raise StopRequested()
+            for name in names:
+                if name.lower().endswith(VIDEO_EXT):
+                    files.setdefault(os.path.normcase(name), []).append(os.path.join(parent, name))
+    key = os.path.normcase(os.path.basename(data.get("video", "")))
+    expected = stored_fingerprint(data)
+    matches = []
+    for video in index["files"].get(key, []):
+        script = find_script(video)
+        if not script or os.path.islink(video) or os.path.islink(script):
+            continue
+        try:
+            pts = load_funscript(script)
+            if len(pts) >= 4 and fingerprint(extrema(pts)) == expected:
+                matches.append(video)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return matches[0] if len(matches) == 1 else None
+
+
 def benchmark(args):
     """Fresh inference only. Never save predictions to the training cache or send the checked label."""
     args.acts, _ = load_acts(args.cache)
     args.hints = {}
     pool = {}
+    index = {}
+    checked = unavailable = 0
     for a in saved_analyses(args.cache):
-        video = find_video(a, args.training)
+        n = sum(w.get("source") == "manual" for w in a.get("windows", []))
+        if not n:
+            continue
+        checked += n
+        video = benchmark_video(a, args.training, index)
         if not video:
+            unavailable += n
             continue
         ext = stored_ext(a) if getattr(args, "hybrid", False) else []
         for w in a.get("windows", []):
@@ -3400,7 +3495,9 @@ def benchmark(args):
                 continue
             pool.setdefault(w["act"], []).append((video, w, ext))
     if not pool:
-        sys.exit("No checked windows with available video. Save reviewed labels first and keep the videos in place.")
+        sys.exit(f"No eligible benchmark intervals. {checked} checked, {unavailable} without accessible video. "
+                 "Select the exact folder containing the reviewed video or reconnect the share. "
+                 "Use checked labels with motion and at least 0.6 seconds. Refinement can use cached features offline.")
     if not args.model:
         try:
             models = [m for m in list_models(args.vlm_url, args.api_key) if "embed" not in m.lower()]

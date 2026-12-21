@@ -4,6 +4,24 @@
 
 The objective is to reduce the number of intervals the owner needs to review while preserving the full adult use case, custom labels, user control and playback behavior. The next milestone is a measured improvement on unseen source videos. More exported motion alone cannot establish that.
 
+## Development branch · Glimmer research
+
+The owner's comparison point is [052acea](https://github.com/RyuNinja00/handy-adaptive/tree/052aceaf060ee2091b190b429037e03b3327e23b). Keep main unchanged for this work. Work on [dev/glimmer-research](https://github.com/RyuNinja00/handy-adaptive/tree/dev/glimmer-research) only. [Glimmer Workshop](https://github.com/RyuNinja00/Glimmer-Assistant) at d0f4eab remains independent. No edits, registration changes, repackaging or deployment were made there. If an assistant-side change becomes necessary, create a separate development branch there before editing. Keep private integrations outside public releases.
+
+Use the [research guide](../research/README.md) and **Start Glimmer Research.bat** from a fresh development source ZIP for this companion. The regular Windows trainer and step 4 instructions below describe the unchanged v0.23.0 baseline. The eight optional MCP tools provide a local snapshot. Keep the ninth operation, creating a local experiment branch, under explicit operator control. The toolkit does not run model-generated code or autonomously modify trainer settings.
+
+### Research findings and limits
+
+- Visual backfill uses two timestamps and refinement uses four. Both can write to the same SQLite key. The key lacks a sampling recipe. Keep prior features readable when separating canonical and retry descriptors. A synthetic overwrite was reproducible. Frequency on the owner's installation remains unknown.
+- A chain of media and script aliases split into two groups under the visual suggestion path and one under transitive refinement. Reuse one grouping rule, including for holdouts, before using source counts to make new automatic decisions.
+- The four saved analyses produced 405 checks from one source, 101 broad-only checks, 244 refinement candidates before media verification and no comparable prior answers. A further 158 intervals were candidates for an additional blind read. They have no guaranteed outcome. A proposed parent-level learner could use broad checks without inventing specific subtypes.
+- The offline sampler examined 1,122 eligible intervals. Median planned position span was 64.55% with fixed four, 79.38% with fixed plus shifted eight and 85.19% with the timing-aware four. At +150 ms the last result fell to 71.67%. The 33 windows reporting a full pause alongside positive rate reinforce the need to distinguish clipped motion from neighboring context. Neither the timing test nor the cached consensus gain measures visual accuracy.
+- Next compare the same verified media under fixed and guided schedules on one model. Then compare models on identical decoded frames, with final holdouts by source family. Record actual model builds, review minutes, errors introduced and errors corrected. The trial CLI compares first-pass responses. It does not replace the existing hybrid benchmark. Keep private trial files out of Git and assistant distribution.
+
+### Verification for this branch
+
+The nine research tests cover cache preservation, stale and custom labels, alias grouping, frame timing, malformed inputs, CLI output, authenticated HTTP tools, synthetic FFmpeg video with a loopback model stub and branch restrictions. A separate MCP client initialized the server and called all eight tools. In a temporary repository the branch command created a local ref without switching or replacing existing branches. An isolated Linux check of Workshop's file-reading functions read the entire generated Markdown with the Windows reserved-name check stubbed. Cache bytes were unchanged. The full local npm suite reached a missing Chromium binary. Both [CI jobs](https://github.com/RyuNinja00/handy-adaptive/actions/runs/50900244427) passed for code commit 5f075a1, including the complete npm suite and archive verification. Temporary draft PR #40 was closed without merging. The Windows CI job exercises the existing trainer ZIP. The new Windows menu, installed Studio connector, physical device and real Glimmer and Qwen inference were not tested here.
+
 ## Start here
 
 - [Download the Windows trainer](../dist/handy-adaptive-trainer.zip) while signed in. Close the old launcher, back up the installation and copy the extracted **Handy Trainer** contents into the existing folder alongside **Start Trainer.bat**. Keep `handy_cache`, `.hybrid`, profiles, labels and prior libraries. A second nested installation can look like lost training.

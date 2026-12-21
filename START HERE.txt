@@ -1,0 +1,72 @@
+Handy Adaptive trainer  |  Windows
+
+Already have saved labels?
+Close the old trainer, back up your folder and extract the update over it.
+Keep handy_cache and .hybrid. Open Start Trainer.bat. In step 4 click
+Refine from saved labels. Import motion_library.refined.json in Handy
+Adaptive. Repeat after saving more checks or adding more videos.
+No LM Studio connection is needed for refinement. Keep videos connected
+for missing frames. Reimport your original library to switch back.
+
+Optional adaptive matching in version 0.23.0
+After saving checks, select Adaptive matching in step 4 and click Build
+adaptive library. Import motion_library.adaptive.json. Suggested checks
+opens a short list of useful intervals. After saving more labels, build
+again. This option keeps the earlier exports and manual checks intact.
+
+First installation
+1. Right-click the ZIP and choose Extract All. Open the extracted folder.
+2. In LM Studio, load your vision model and start the server under Developer
+   on port 1234. Leave LM Studio running.
+3. Double-click Start Trainer.bat. If Windows hides file extensions, look
+   for Start Trainer. Leave its window open. A local browser page opens.
+4. Click Browse and choose a small folder with matching files, such as
+   scene.mp4 and scene.funscript. Subfolders count. Choose your vision
+   model if prompted. Click Install & train. Future runs say Start training.
+5. Click Review labels. Check a few predictions, fix errors, and click Save.
+   Return to the trainer tab and click Build library, then Show in folder.
+6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
+   and select the file you just built. Use Exit on the trainer page when done.
+
+Optional automatic mode for version 0.23.0
+Enable Automatic consensus for unresolved intervals before training.
+Skip step 5 and choose Build consensus library. For existing hybrid training
+you can build immediately, offline. Import motion_library.consensus.json
+in step 6. Your normal motion_library.json stays available for rollback.
+
+First run needs internet and several GB of space. If prompted, allow the
+launcher to install Python 3.12 or install the 64-bit version yourself.
+Video tools and the frame classifier install automatically on your first run.
+Leave Advanced options alone to start. No device connection is needed.
+
+Network folder? Browse or paste a path like \\server\share or Z:\Videos.
+Use Check folder to test access without a model. If Windows denies access,
+open the share in File Explorer and sign in there, then check again.
+Keep the trainer on your PC. Training searches all subfolders.
+
+If no page appears, copy the private address from the launcher window.
+If no model appears, check the LM Studio server and click Retry.
+To interrupt analysis, use Stop & save and wait for the stopped message.
+Resume with the same folder, model, interval, classifier mode and Recheck setting.
+Progress is per video. An estimate appears after three new intervals.
+For a quicker first pass, try Fast classifier under Advanced options.
+It skips mirrored copies of frames and may change scores.
+
+Visual learning is automatic. In Review labels, choose Best to teach first,
+check or correct rows you have watched, then click Save. Look under Saved
+examples on the trainer page to see how many examples are ready. Keep
+the original videos accessible for older labels. Click Fill missing examples
+to process those now, or let the next training run pick them up.
+
+Try Broad suggestions in Review labels. Watch the interval before accepting
+a suggestion. Click Save to keep your choices. No model run is required.
+
+Many unknowns? Save and close the review tab. Under Review and refine,
+open Optional · retry one video and choose the video. Try Use saved contact evidence
+first. Retry unknowns in LM Studio uses new frames. Reopen Review labels.
+
+Upgrading from a previous trainer? Keep the old installation as a backup.
+To reuse checked labels, copy the old handy_cache folder beside Start Trainer
+before opening it. Select Recheck to revisit older predictions. Checked
+labels and existing .labels.csv files take precedence. Build uses the whole
+cache. Start with an empty cache and no labels CSVs for an isolated trial.

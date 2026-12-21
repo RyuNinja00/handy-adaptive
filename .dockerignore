@@ -7,3 +7,5 @@ handy_cache
 training
 node_modules
 *.zip
+
+.hybrid

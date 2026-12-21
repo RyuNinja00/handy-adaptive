@@ -10,6 +10,7 @@
   - stopping part-way through re-running an analysed video keeps the rest of the earlier run.
 Needs python3 + ffmpeg. The terminal checks need a POSIX pty (skipped elsewhere).
 """
+from mock_contacts import evidence
 import http.server
 import json
 import os
@@ -41,7 +42,7 @@ class VLM(http.server.BaseHTTPRequestHandler):
         state["calls"] += 1
         act = "gag_hold" if re.search(r"holds still at the base for [2-9]", text) else "blowjob"
         self._send({"choices": [{"message": {"content": json.dumps(
-            {"act": act, "position": "kneeling", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]})
+            {"act": act, **evidence(b, act), "position": "kneeling", "who_moves": "her", "movement": "m", "correspondence": "c", "confidence": 0.9})}}]})
 
     def _send(self, o):
         out = json.dumps(o).encode()

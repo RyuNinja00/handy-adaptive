@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.17.4.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.23.0.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -231,7 +231,9 @@ A reply can hold several tags. Each one plays when you'd reach it while reading,
 
 ## Part 7 — Prepare your training computer
 
-Do this once on whatever computer will run the trainer. It doesn't have to be the one running SillyTavern.
+**Windows with LM Studio** — [Download the trainer ZIP](../dist/handy-adaptive-trainer.zip) and follow the [quick setup](../TRAINING.md#hybrid-trainer-on-windows). It handles Python detection and video tools. Skip the manual installation and console steps below.
+
+For the console trainer, do this once on whatever computer will run the trainer. It doesn't have to be the one running SillyTavern.
 
 ### 7.1 Install Python
 
@@ -310,7 +312,11 @@ If your server needs a key, add `--api-key YOURKEY`.
 
 ## Part 9 — Run the analysis
 
-### Easy way: guided mode (recommended)
+For the Windows hybrid trainer, open **Start Trainer.bat** and follow the [quick setup](../TRAINING.md#hybrid-trainer-on-windows). Select **Recheck** to revisit existing predictions.
+
+For standard training, use **Recheck.bat** to revisit finished pairs. For model comparisons use **Benchmark.bat** after saving checked rows. See [the accuracy guide](../TRAINING.md#testing-label-accuracy-on-windows) for test design, evidence requirements and privacy.
+
+### Optional console workflow
 
 1. **Start your model server.**
    - **LM Studio:** download your vision model. Then open the **Developer** tab (the green `>_` icon on the left), load the model at the top, and switch **Status** to **Running**. To check, open `http://localhost:1234/v1/models` in a browser. It should list your model. If you turned on LM Studio's API key (authentication) setting, the trainer finds the server, says it wants a key, and asks you to paste it (nothing shows as you type). To skip that question every time, set the `VLM_API_KEY` variable before starting it. If the trainer can't find the server (LM Studio uses port 1234 unless you changed it), type its address when asked, for example `127.0.0.1:1234`: `http://` and `/v1` are added for you.
@@ -337,7 +343,7 @@ The trainer comes with a list of common acts, each with a short description. You
 
 **The description is what makes it work.** The vision model doesn't know what you mean by a name, so every question it's asked includes each act's description. Say what you'd see and how it differs from similar acts. For example: *"Holds it all the way down at the base for a few seconds, may pull off coughing. Not regular deepthroat strokes."* The description also goes into the motion library, so the chat AI knows when to use the act.
 
-It also learns from your corrections. Once you've labeled an act yourself a couple of times (Part 10), the vision model is also shown how your examples of it move on the stroker (for example *"holds still at the base for 3 s; usually lasts about 4 s"*). Its first guesses get closer to yours as you train more.
+It also learns from your corrections. Once you've labeled an act yourself a couple of times (Part 10), the vision model is also shown how your examples of it move on the stroker (for example *"holds still at the base for 3 s"*). Use Benchmark.bat to check its guesses against reviewed examples.
 
 Ways to add acts:
 - Guided mode asks (above).
@@ -346,7 +352,7 @@ Ways to add acts:
 
 Your list and descriptions are saved in `handy_cache/acts.json`. To rewrite a description completely, edit that file in any text editor. You can also change the built-in descriptions there.
 
-For short acts, choose **Detailed** or **Very detailed**. With 10-second slices, a 3-second moment is blended into what's around it, and a 3-second label you type in a label file is ignored.
+For short acts, choose **Detailed** or **Very detailed**. A 10-second slice can blend several actions. Saved manual label boundaries split those slices.
 
 ### Stopping and carrying on
 
@@ -889,7 +895,7 @@ Training adds up. Every video you train on is saved in the **`handy_cache`** fol
 ### The routine
 
 1. Put the new video + script pairs in `training/`.
-2. Run the trainer (`Train.bat`, or `python trainer.py`). Only the new videos are analyzed. Videos it has seen before are recognized by their script, so they're skipped even if you renamed them.
+2. Open **Start Trainer.bat** on Windows and choose **Start training**, or run the standard console trainer. Only the new videos are analyzed. Videos it has seen before are recognized by their script, so they're skipped even if you renamed them.
 3. Check the new videos' labels (Part 10) and run it again if you changed any.
 4. Build (answer **y**, or run `python trainer.py build`; it finds `handy-profile.json` in the `handy-adaptive` folder by itself). The table shows, for each act, how many phrases were kept because you liked them and how many were kept from the earlier library.
 5. Import the new `motion_library.json` in SillyTavern or Marinara. It replaces the old library, and contains all your training so far.

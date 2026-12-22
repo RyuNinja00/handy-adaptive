@@ -69,3 +69,18 @@ Validation & rollback: Verified with `python3 tests/preservation.py`, all Python
 Changing chats clears the previous act, phrase history and pacing timers so feedback cannot teach a transition across chats. Automatic shifts leave the idle deadline intact. Explicit durations, fresh commands, and wind-down take priority. Disable predictive pacing to return to manual progression. Forget learning clears the selected character’s phase and transition scores. Unban all resets rejection counts for banned phrases. Profile import validates scores and favorites before replacing stored preferences. The image bridge accepts localhost and private IP literals by default. Set HANDY_IMAGE_ORIGINS for specific named hosts.
 
 Run npm test and python3 scripts/package-release.py --check. To roll back v2, restore the release from 733a351. Export preferences first. Deleted orphan books cannot be restored by reverting code.
+
+### Marinara coexistence with Chroma Likeness
+
+Previously picture generation could start before a marker arrived. Automatic repair could append a second picture. Handy now checks the original reply, active swipe and existing media, confirms its own drawing marker, and checks again on delivery and repair. Unconfirmed reservations skip generation. Failure cleanup only updates a matching drawing marker. Recovery from an interrupted stream excludes standalone Chroma captions. On narrow screens the motion panel leaves room for the Chroma launcher.
+
+The optional `requestId` in `extra.handyPicture` is random and scoped to one draw. No new external endpoints or shared secrets are required. To roll back, reinstall the Handy archive from `1675a85` and reload. No Chroma data migration is necessary.
+
+Run `npm test` with an optional trusted Chroma checkout to exercise both clients and the actual worker selector against local fixtures.
+
+```sh
+export CHROMA_CLIENT_DIR="$PWD/../chroma-likeness/extension/Chroma Likeness"
+export CHROMA_SERVER_DIR="$PWD/../chroma-likeness/server"
+npm test
+python3 scripts/package-release.py --check
+```

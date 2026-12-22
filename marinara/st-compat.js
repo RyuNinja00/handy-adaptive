@@ -116,7 +116,7 @@ async function loadScene(chatId, ticket) {
     let name1 = 'User';
     if (chat.personaId) { try { name1 = (await mapi('GET', `/characters/personas/${enc(chat.personaId)}`))?.name || name1; } catch { /* default */ } }
     if (ticket !== navigation) return;
-    scene.chatId = chatId;
+    scene.chatId = chatId; scene.mode = chat.mode;
     scene.characters.splice(0, scene.characters.length, ...list);
     scene.characterId = list.length === 1 ? 0 : undefined;
     scene.groupId = list.length > 1 ? chatId : null;
@@ -279,6 +279,12 @@ function observeChat() {
     hadComposer = !!composer;
     if (composer) seenComposer = true;
 }
+// Chroma posts standalone assistant captions in Conversation mode. A broken
+// stream must not turn those background photo posts into motion commands.
+function chromaMedia(extra) {
+    return !!(extra.chromaLikeness || extra.chromaServerJob ||
+        extra.attachments?.some?.(a => a?.chromaServerJob));
+}
 // Gives one saved reply to the extension. `old` is what it already had of this message (Continue sends only the new part).
 async function handOver(chatId, m, old) {
     handled.set(m.id, m.content);
@@ -289,7 +295,7 @@ async function handOver(chatId, m, old) {
         || (mName ? scene.characters.find((c) => String(c.name || '').trim().toLowerCase() === mName) : null)
         || (scene.characters.length === 1 ? scene.characters[0] : null);
     const idx = mirror({ name: ch?.name || scene.name2 || 'Character', is_user: false, is_system: false, mes: text,
-        original_avatar: ch?.avatar, send_date: Date.now(), extra: { marinara: { chatId, messageId: m.id, swipeIndex: m.activeSwipeIndex } } });
+        original_avatar: ch?.avatar, send_date: Date.now(), extra: { marinara: { chatId, messageId: m.id, swipeIndex: m.activeSwipeIndex, original: m.content } } });
     eventSource.emit(eventTypes.MESSAGE_RECEIVED, idx);
     try { await appendViewingLinks(chatId, m, scene.chat[idx]?.extra?.marinara?.links); }
     catch (e) { compatToast(`Could not add the viewing link to this reply: ${e.message}`, 'warning'); }
@@ -307,7 +313,9 @@ async function catchUp(chatId, before, current) {
         if (!current()) return;
         let msgs;
         try { msgs = await recent(chatId); } catch { continue; }   // still offline: keep trying
-        const ai = msgs.filter((m) => m && m.role === 'assistant' && typeof m.content === 'string' && m.content.trim())
+        const ai = msgs.filter((m) => m && m.role === 'assistant' && typeof m.content === 'string' && m.content.trim() &&
+            (!chromaMedia(parseMaybe(m.extra, {}) || {}) ||
+                (['roleplay', 'game'].includes(scene.mode) && /<handy\b/i.test(m.content))))
             .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
         const newest = ai[ai.length - 1];
         const known = (m) => (handled.has(m.id) ? handled.get(m.id) : before.get(m.id));
@@ -777,6 +785,31 @@ const previews = {
     },
     clear() { for (const fig of this.list.values()) fig.remove(); this.list.clear(); },
 };
+// The browser client and native Chroma worker both read extra.handyPicture.
+// Marinara merges top-level keys, but replaces entire attachment arrays.
+function picturePath({ chatId, messageId, swipeIndex }) {
+    const swipe = Number.isInteger(swipeIndex) ? '?swipeIndex=' + swipeIndex : '';
+    return `/chats/${enc(chatId)}/messages/${enc(messageId)}/extra${swipe}`;
+}
+async function pictureExtra(target, releasing = false) {
+    const rows = await mapi('GET', `/chats/${enc(target.chatId)}/messages?limit=60`);
+    const msg = Array.isArray(rows) && rows.find(m => m.id === target.messageId);
+    if (!msg || msg.role !== 'assistant' || (!releasing && msg.content !== target.original) ||
+        (msg.activeSwipeIndex ?? 0) !== (target.swipeIndex ?? 0)) {
+        throw new Error('The original reply changed or is no longer available');
+    }
+    const extra = parseMaybe(msg.extra, null);
+    if (msg.extra && (!extra || typeof extra !== 'object' || Array.isArray(extra) ||
+        (extra.attachments != null && !Array.isArray(extra.attachments)))) throw new Error('Unreadable reply metadata');
+    return extra || {};
+}
+function pictureTaken(extra) {
+    return chromaMedia(extra) || extra.likenessLocked || extra.hiddenFromAI || extra.hiddenFromAICharacterIds?.length ||
+        extra.attachments?.some(a => a?.type === 'image' || a?.type === 'video');
+}
+function pictureMarker(target, state) {
+    return { state, at: Date.now(), requestId: target.requestId };
+}
 const imageHost = {
     available: () => true,
     // Marinara's image connections, plus ComfyUI on this PC (called directly, see `comfy` above).
@@ -839,15 +872,31 @@ const imageHost = {
         if (!out || typeof out.image !== 'string' || !out.image.startsWith('data:image/')) throw new Error('the image connection returned no picture');
         return { dataUrl: out.image, connection: conn.name, usedReferences: refs.length, warning, ...(note ? { note } : {}) };
     },
-    // Says on the reply itself that a picture is being drawn for it (or could not be), so other extensions leave it alone.
-    async mark({ chatId, messageId, swipeIndex, state }) {
-        if (!chatId || !messageId) return;
-        const swipe = Number.isInteger(swipeIndex) ? '?swipeIndex=' + swipeIndex : '';
-        try { await mapi('PATCH', `/chats/${enc(chatId)}/messages/${enc(messageId)}/extra${swipe}`, { handyPicture: { state, at: Date.now() } }); }
-        catch (e) { console.warn('[Handy] could not mark the reply', e); }
+    async reserve(target) {
+        const extra = await pictureExtra(target);
+        const note = extra.handyPicture;
+        if (pictureTaken(extra) || note?.state === 'done' ||
+            (note?.state === 'drawing' && Date.now() - Number(note.at || 0) < 600000)) return false;
+        // This nonce identifies our own writes even if another tab is drawing.
+        const bytes = crypto.getRandomValues(new Uint32Array(4));
+        target.requestId = bytes.join('-');
+        await mapi('PATCH', picturePath(target), { handyPicture: pictureMarker(target, 'drawing') });
+        const fresh = await pictureExtra(target);
+        if (fresh.handyPicture?.requestId !== target.requestId || fresh.handyPicture.state !== 'drawing')
+            throw new Error('Could not confirm the picture reservation');
+        return !pictureTaken(fresh);
+    },
+    async release(target) {
+        if (!target.requestId) return;
+        try {
+            const note = (await pictureExtra(target, true)).handyPicture;
+            if (note?.requestId === target.requestId && note.state === 'drawing')
+                await mapi('PATCH', picturePath(target), { handyPicture: pictureMarker(target, 'failed') });
+        } catch (e) { console.warn('[Handy] could not release the picture reservation', e); }
     },
     // Save to the chat's Gallery and attach under the message. → { url, galleryId }
-    async attach({ chatId, messageId, swipeIndex, dataUrl, prompt = '', title = '' }) {
+    async attach(target) {
+        const { chatId, messageId, dataUrl, prompt = '', title = '' } = target;
         // Marinara permits data: in img-src, but its connect-src blocks fetch(dataUrl).
         const comma = dataUrl.indexOf(',');
         const match = /^data:(image\/[\w.+-]+);base64$/i.exec(dataUrl.slice(0, comma));
@@ -864,19 +913,17 @@ const imageHost = {
         const saved = await r.json();
         if (messageId) {
             const entry = { type: 'image', url: saved.url, prompt: String(prompt).slice(0, 2000), galleryId: saved.id, name: title || 'picture', filename: title || 'picture' };
-            const swipe = Number.isInteger(swipeIndex) ? '?swipeIndex=' + swipeIndex : '';
-            // Read the message, add the picture if it is not there yet, write it back. Marinara merges the keys sent, so
-            // only `attachments` and the marker are written. `handyPicture` tells other extensions (Chroma Likeness) that
-            // this reply has its picture, so they do not draw a second one.
+            // Recheck on both initial delivery and delayed repair. Another extension
+            // may have filled the slot, or the user may have edited or swiped.
             const put = async () => {
-                const msgs = await mapi('GET', `/chats/${enc(chatId)}/messages?limit=30`);
-                const msg = (Array.isArray(msgs) ? msgs : []).find((x) => x.id === messageId);
-                if (!msg) throw new Error('The original message is no longer among the recent messages');
-                if (Number.isInteger(swipeIndex) && msg.activeSwipeIndex !== swipeIndex) throw new Error('The active reply changed while drawing');
-                const extra = parseMaybe(msg.extra, {}) || {};
-                const have = Array.isArray(extra.attachments) ? extra.attachments : [];
-                if (have.some((a) => a?.url === saved.url)) return false;
-                await mapi('PATCH', `/chats/${enc(chatId)}/messages/${enc(messageId)}/extra${swipe}`, { attachments: [...have, entry], handyPicture: { state: 'done', at: Date.now() } });
+                const extra = await pictureExtra(target);
+                const have = extra.attachments || [];
+                if (have.some(a => a?.url === saved.url)) return false;
+                if (pictureTaken(extra) || (extra.handyPicture && extra.handyPicture.requestId !== target.requestId))
+                    throw new Error('Another picture or reservation is already on this reply');
+                await mapi('PATCH', picturePath(target), {
+                    attachments: [...have, entry], handyPicture: pictureMarker(target, 'done'),
+                });
                 return true;
             };
             try {

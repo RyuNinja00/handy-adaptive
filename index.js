@@ -1525,7 +1525,7 @@ const images = {
         if (!visual.outfit && !visual.panties && !a.scene) Object.assign(visual, sub.wardrobe);
         sub.wardrobe = { outfit: visual.outfit, panties: visual.panties };
         const ref = msg?.extra?.marinara || {};
-        return this.draw({ sub, what, ...visual, refs, chatId: ref.chatId, messageId: ref.messageId, swipeIndex: ref.swipeIndex });
+        return this.draw({ sub, what, ...visual, refs, chatId: ref.chatId, messageId: ref.messageId, swipeIndex: ref.swipeIndex, original: ref.original });
     },
     prompt({ sub, what, panties, outfit, scene, watch, framing, refs }) {
         const look = sub.look || 'a beautiful woman';
@@ -1546,14 +1546,21 @@ const images = {
         const host = this.host(); if (!host) return;
         const session = this.session;
         this.busy = job.sub.name; this.last = Date.now(); this.status = `🖼 drawing ${job.sub.name}…`; ui.refresh();
+        const where = { chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, original: job.original };
+        let attached = false;
         try {
             const prompt = this.prompt(job);
-            const where = { chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex };
-            host.mark?.({ ...where, state: 'drawing' });   // other extensions (Chroma Likeness) leave this reply's picture to us
+            if (where.messageId && host.reserve) {
+                if (!await host.reserve(where)) {
+                    if (session === this.session) this.status = 'Picture skipped: the reply is unavailable or already has a picture in progress.';
+                    return;
+                }
+                if (session !== this.session) return;
+            }
             const out = await host.generate({ prompt, negativePrompt: IMG_NEG, references: job.refs, chatId: job.chatId });
             let url = out.dataUrl, galleryId = null, warning = '';
-            if (job.chatId) { try { ({ url, galleryId, warning } = await host.attach({ chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, dataUrl: out.dataUrl, prompt, title: `${job.sub.name}: ${job.what}`.slice(0, 120) })); } catch (e) { warning = `Picture drawn, but not saved: ${e.message}`; } }
-            if (warning && job.chatId) host.mark?.({ ...where, state: 'failed' });   // drawn but not on the reply: Likeness may still picture it
+            if (job.chatId) { try { ({ url, galleryId, warning } = await host.attach({ ...where, dataUrl: out.dataUrl, prompt, title: `${job.sub.name}: ${job.what}`.slice(0, 120) })); } catch (e) { warning = `Picture drawn, but not saved: ${e.message}`; } }
+            attached = !warning;
             if (session !== this.session) return;
             const shot = { id: `p${Date.now()}`, k: job.sub.k, name: job.sub.name, what: job.what, url, galleryId, referenceWarning: job.refs.length && !out.usedReferences ? out.warning : '', ref: (out.usedReferences ?? job.refs.length) > 0, at: Date.now() };
             this.session.shots.push(shot); if (this.session.shots.length > 24) this.session.shots.shift();
@@ -1564,11 +1571,14 @@ const images = {
             if (detail) { this.status = `🖼 ${detail}`; toast(detail, 'warning'); }
         } catch (e) {
             if (session !== this.session) return;
-            host.mark?.({ chatId: job.chatId, messageId: job.messageId, swipeIndex: job.swipeIndex, state: 'failed' });
             this.status = `🖼 picture failed: ${e.message}`;
             this.note(`The picture of ${job.sub.name} could not be drawn (${String(e.message).slice(0, 80)}). Carry on without it.`);
             console.warn('[Handy] picture failed', e);
-        } finally { if (session === this.session) { this.busy = null; this.last = Date.now(); ui.refresh(); updatePrompt(); } }
+        } finally {
+            // A reset changes the visible session but the old worker still needs its marker released.
+            if (!attached && where.requestId) await host.release(where);
+            if (session === this.session) { this.busy = null; this.last = Date.now(); ui.refresh(); updatePrompt(); }
+        }
     },
     editNote(id) {
         const shot = this.session.shots.find(x => x.id === id);

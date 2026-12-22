@@ -95,12 +95,17 @@ In Marinara the games can show you pictures drawn by your own Marinara image con
 
 Otherwise the extension draws them through Marinara's own endpoints: `POST /api/characters/avatar-generation` (the endpoint that takes a full prompt and reference pictures), `POST /api/gallery/<chat>/upload` and `PATCH /api/chats/<chat>/messages/<message>/extra`. Your API keys stay in Marinara. The picture appears under the message straight away, and Marinara shows its own copy of the attachment the next time it loads the messages.
 
-**Using it together with Chroma Likeness.** Both extensions can be on at once. They share one ComfyUI (the same address, model files and FLUX.2 Klein settings), and they don't get in each other's way:
+### Using Handy with Chroma Likeness
 
-- A reply that Handy Adaptive draws a picture for (its `img=` tag in a game) is marked on the message as it starts and again when the picture is attached. Chroma Likeness (4.4.3 and later) sees the mark and leaves that reply alone, so you get one picture, not two. If Handy's picture fails, the mark says so and Likeness may still picture the reply. Chroma Likeness also never shows `<handy …/>` tags to its writer.
-- Both write only what they change on the message (the pictures list and their own mark), not a whole old copy of it, so neither wipes the other's viewing links or notes. If Marinara finishes its own work and writes the message over a picture, Handy Adaptive looks again a few seconds later and puts its picture back.
-- Two pictures asked for at the same moment simply wait their turn in ComfyUI.
-- Pictures drawn by Likeness (for a story, or hearts of Marinara characters) and pictures drawn by Handy Adaptive (the cast of a game) are kept apart: each has its own hearts.
+Handy works on its own, with the Chroma browser client, or alongside its Docker worker. Compatibility was checked against [Chroma Likeness](https://github.com/RyuNinja00/chroma-likeness/tree/b3f62a0) client `4.5.1-server.40` and worker `0.13.1`.
+
+1. Enable the two extensions in Marinara and reload. In Chroma, choose browser monitoring or enable server monitoring for the chats you want. Run one worker per installation. Check its heartbeat in Chroma. Handy needs no Docker address, volume, or Chroma secrets.
+2. Leave **Let her send pictures** enabled in Handy for cast pictures. Turn it off if you prefer Chroma alone to decide which replies get pictures. This leaves motion controls enabled. Turning Handy pictures off does not forward requests to Chroma.
+3. For local ComfyUI, Handy’s direct connection needs an address reachable from your browser. Chroma’s optional [shared scheduler](https://github.com/RyuNinja00/chroma-likeness/tree/b3f62a0/server#shared-marinara-media-scheduling-and-comfyui) uses Marinara’s connection and workflow. A Docker hostname may only work inside that network. Handy’s direct calls do not enter the worker queue. The two extensions keep their own references, ratings and provider settings.
+
+**How they coordinate.** Handy confirms a drawing marker on the saved reply before asking a provider. Chroma defers or skips that reply. Handy yields to existing images, locked replies and Chroma jobs. If a different picture arrives while Handy is drawing, Handy keeps its result in the Gallery without replacing the other picture. A failed reservation or generation leaves motion independent. Chroma may reconsider a failed picture under its own policy.
+
+**Limits.** Marinara merges message fields without an atomic lock. Two outstanding requests can still race, particularly when a browser reconnects after the worker has started. Conversation photos can also be separate messages. Closing the browser leaves Docker monitoring active but stops Handy’s browser-side processing. Chroma’s browser writer strips Handy tags. Worker 0.13.1 can include raw tags from chat history in its writer context. Consider that when selecting a writer and monitored chats.
 
 ## Updating
 

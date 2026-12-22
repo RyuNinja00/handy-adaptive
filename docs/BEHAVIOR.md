@@ -45,3 +45,21 @@ Old vs. new behavior:
 Data writes & network use: No new network endpoints, providers, or external requests. Additive keys (`phaseMotifs`, `actTrans`, favorite `motif`/`stats`) are stored in existing extension settings/profile storage. No trainer schema changes.
 
 Validation & rollback: Verified with `python3 tests/preservation.py`, `python3 tests/trainer_consensus.py`, `python3 tests/trainer_refine.py`, `python3 tests/trainer_adaptive.py`, `python3 tests/trainer_hybrid.py`, `python3 tests/trainer_media.py`, `python3 scripts/package-release.py --check`, `node tests/device.sim.mjs`, `node tests/synth.test.mjs`, `node tests/markup.test.mjs`, `node tests/predictive.test.mjs`, and `node --check image-bridge/server.mjs`. Live Marinara Playwright browser e2e tests (`tests/marinara_e2e.mjs`) require a running Marinara instance and Playwright browser and should be run against a live Marinara server before merging. Roll back cleanly by reverting this topic branch (`git checkout main`) or reimporting an earlier release archive; saved profiles with the additive keys remain readable by v0.23.0.
+
+## 0.23.0+ hardening, Taste Inspector, Predictive Pacing & Per-Character Evolution
+
+Affected paths: `docker/Dockerfile`, `image-bridge/server.mjs`, `package.json`, `synth.js`, `index.js`, `style.css`, `marinara/st-compat.js`, `README.md`, `tests/predictive.test.mjs`, `tests/preservation.json`. All locked trainer files, functions, and constants remain unchanged.
+
+Old vs. new behavior:
+- **Hardening & bug fixes**:
+  - `docker/Dockerfile` now copies the full `trainer/` directory (`COPY trainer/ /app/trainer/`) so `visual.py`, `hybrid.py`, `specialist.py`, `refine.py`, `adaptive.py`, and `desktop.py` are available inside Docker/Unraid containers.
+  - `marinara/st-compat.js` clears stale `scene.characters` before `CHAT_CHANGED`, initializes `chars.current()` after `loadScene()`, decouples `before` message snapshots from `syncPrompt()` so transient lorebook/message errors never skip `afterReply()`, and adds a one-click **Clean up unused Handy lorebooks** button.
+  - `index.js` clears `chars.lastMove` on `CHAT_CHANGED`, scopes `creditSignature()` to the active character owner, revokes profile export blob URLs, and deep-guards profile import fields.
+  - `image-bridge/server.mjs` exposes `X-Image-Source`, `X-Search-URL`, and `X-Matched-Query` via `Access-Control-Expose-Headers` and permits local/private LAN & Tailscale origins by default while blocking public web origins.
+  - `package.json` wires `tests/trainer_media.py` and `tests/predictive.test.mjs` into `npm test`.
+- **New features (1–3)**:
+  - **Taste, Character & Signature Inspector (`index.js`, `style.css`)**: Collapsible inspector under *Learned taste* showing learned progressions, per-phase (`low`/`mid`/`high`) favorites, banned phrases with one-click unban, and character signature moves with stats and Play/Delete controls.
+  - **Closed-loop Predictive Pacing (`index.js`)**: Opt-in setting (`predictivePacing: false` by default) that smoothly advances to the highest-scoring learned successor act (or refreshes phase phrasing) when an act plays past 90% of its learned `keptSec` without a new tag.
+  - **Per-Character Phase Profiles & Evolving Signature Moves (`synth.js`, `index.js`)**: Each character stores additive `phaseMotifs` and `actTrans` blended into `pickMotif()` (`ownPhase`), and steering an active signature move gently adapts its saved `intent` (`evolveSignature`, 15% EMA).
+
+Validation & rollback: Verified with `python3 tests/preservation.py`, all Python trainer suites, `python3 scripts/package-release.py --check`, `node tests/predictive.test.mjs` (19/19), `node tests/markup.test.mjs`, `node tests/synth.test.mjs`, `node tests/device.sim.mjs`, and `node --check image-bridge/server.mjs`. Roll back cleanly by reverting this branch; all new profile/character fields are additive and backward-compatible.

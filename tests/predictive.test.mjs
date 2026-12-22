@@ -155,15 +155,96 @@ function check(name, cond, detail = '') {
         `hasPredictive=${prompt.includes('PREDICTIVE TASTE:')} hasSig=${prompt.includes('Aria Special')}`);
 }
 
-// 7. Marinara st-compat.js structural contract check
+// 7. Per-character phaseMotifs (ownPhase) differentiation in pickMotif()
+{
+    const motifs = [
+        { id: 'c_a', rate: 1.5, amp: 50, center: 60, strokes: [[300, 35], [300, 85]] },
+        { id: 'c_b', rate: 1.5, amp: 50, center: 60, strokes: [[300, 35], [300, 85]] },
+    ];
+    const prefs = { motifs: { c_a: 0.3, c_b: 0.3 }, phaseMotifs: {}, trans: {} };
+    let aHits = 0, bHits = 0;
+    for (let i = 0; i < 100; i++) {
+        if (pickMotif(motifs, prefs, 'catA', null, 1.5, 0.1, {}, false, null, false, { phase: 'low', ownPhase: { 'low:c_a': 1.2, 'low:c_b': -0.4 } }).id === 'c_a') aHits++;
+        if (pickMotif(motifs, prefs, 'catA', null, 1.5, 0.1, {}, false, null, false, { phase: 'low', ownPhase: { 'low:c_b': 1.2, 'low:c_a': -0.4 } }).id === 'c_b') bHits++;
+    }
+    check('per-character ownPhase steers motif choice per character',
+        aHits >= 80 && bHits >= 80, `charA=${aHits}% charB=${bHits}%`);
+}
+
+// 8. Evolving signature moves, cross-chat isolation, and predictive pacing autopilot
+{
+    const motifs = Array.from({ length: 4 }, (_, i) => ({
+        id: 'p_' + i, rate: 1.5, amp: 45, center: 60,
+        strokes: [[330, 38], [330, 82], [330, 38], [330, 82]],
+    }));
+    const lib = {
+        acts: {
+            handjob: { rate: { mean: 1.5 }, amp: { mean: 45 }, center: { mean: 60 }, irregularity: 0.2, asym: 1.0, pause_frac: 0.05, amp_std: 5, motifs },
+            blowjob: { rate: { mean: 1.6 }, amp: { mean: 48 }, center: { mean: 68 }, irregularity: 0.2, asym: 1.0, pause_frac: 0.05, amp_std: 5, motifs },
+        },
+    };
+    const h = await boot({ seed: 91, settings: { library: lib, predictivePacing: true } });
+    Object.assign(h.st, {
+        characters: [
+            { name: 'Aria', avatar: 'marinara:aria-1', description: 'playful' },
+            { name: 'Nova', avatar: 'marinara:nova-2', description: 'intense' },
+        ],
+        characterId: 0,
+    });
+    h.message('<handy act="handjob" intensity="0.5"/>', { name: 'Aria', original_avatar: 'marinara:aria-1' });
+    await h.advance(3000);
+    h.message('<handy save="Aria Drift"/>', { name: 'Aria', original_avatar: 'marinara:aria-1' });
+    await h.advance(500);
+    const pr = h.st.extensionSettings.handy_adaptive.profile;
+    const sig = pr.favorites.find((f) => f.name === 'Aria Drift');
+    const origSpeed = sig.intent.speedMul;
+    h.message('<handy favorite="Aria Drift"/>', { name: 'Aria', original_avatar: 'marinara:aria-1' });
+    await h.advance(2000);
+    h.H.feedback('faster');
+    await h.advance(500);
+    check('evolving signature move gently adapts speedMul when steered',
+        sig.intent.speedMul > origSpeed, `${origSpeed} -> ${sig.intent.speedMul}`);
+
+    // Cross-chat switch clears lastMove so Nova cannot credit Aria's signature move
+    const lovesBefore = sig.stats.loves;
+    h.st.characterId = 1;
+    h.handlers.chat_changed('chat-nova');
+    await h.advance(500);
+    h.message('<handy act="handjob" intensity="0.5"/>', { name: 'Nova', original_avatar: 'marinara:nova-2' });
+    await h.advance(2000);
+    h.H.feedback('love');
+    await h.advance(500);
+    check('CHAT_CHANGED prevents cross-character signature move attribution',
+        sig.stats.loves === lovesBefore, `ariaLoves=${sig.stats.loves}`);
+
+    // Predictive pacing autopilot: past 90% of keptSec with positive actTrans -> auto-shifts
+    pr.acts.handjob.keptSec = 30;
+    pr.actTrans['handjob>blowjob'] = 0.85;
+    await h.advance(50000);
+    check('predictivePacing auto-progresses to learned successor act past keptSec',
+        h.H.actEngine.intent.act === 'blowjob', `act=${h.H.actEngine.intent.act}`);
+}
+
+// 9. Structural hardening checks (Marinara compat, image-bridge CORS, Dockerfile)
 {
     const compat = fs.readFileSync(new URL('../marinara/st-compat.js', import.meta.url), 'utf8');
-    check('marinara/st-compat.js wires GROUP_MEMBER_DRAFTED, charId fallback, refreshUi, and hide flush',
+    check('marinara/st-compat.js wires GROUP_MEMBER_DRAFTED, resilient before-map, lorebook cleanup, and hide flush',
         compat.includes("GROUP_MEMBER_DRAFTED: 'group_member_drafted'")
         && compat.includes('chat.characterId')
+        && compat.includes('let before = new Map()')
+        && compat.includes('cleanupUnusedLorebooks')
+        && compat.includes('chars?.current?.()')
         && compat.includes('refreshUi?.()')
         && compat.includes('visibilitychange')
         && compat.includes('pagehide'));
+
+    const bridge = fs.readFileSync(new URL('../image-bridge/server.mjs', import.meta.url), 'utf8');
+    check('image-bridge/server.mjs exposes custom headers and supports private LAN/Tailscale origins',
+        bridge.includes('Access-Control-Expose-Headers') && bridge.includes('isAllowedOrigin'));
+
+    const dockerfile = fs.readFileSync(new URL('../docker/Dockerfile', import.meta.url), 'utf8');
+    check('docker/Dockerfile copies the full trainer/ directory',
+        dockerfile.includes('COPY trainer/ /app/trainer/'));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -123,6 +123,7 @@ export function pickMotif(motifs, prefs, act, prev, rate, explore, recent = {}, 
     const finishers = climax ? prefs?.finishers || {} : null;
     const scores = prefs?.motifs || {}, trans = prefs?.trans || {};
     const phaseScores = opts?.phase ? prefs?.phaseMotifs || null : null;
+    const ownPhase = opts?.phase && opts?.ownPhase ? opts.ownPhase : null;
     const prefer = opts?.preferMotif || null;
     const beta = curious ? 0.3 : lerp(3.0, 0.8, explore);  // how greedy the choice is
     return pickWeighted(motifs, (m) => {
@@ -132,6 +133,10 @@ export function pickMotif(motifs, prefs, act, prev, rate, explore, recent = {}, 
         if (phaseScores) {
             const ps = phaseScores[`${opts.phase}:${m.id}`];
             if (ps !== undefined) value += 1.1 * ps;
+        }
+        if (ownPhase) {
+            const ops = ownPhase[`${opts.phase}:${m.id}`];
+            if (ops !== undefined) value += 0.9 * ops;
         }
         if (prev) {
             value += tk !== undefined ? 2.4 * tk
@@ -262,7 +267,11 @@ export function mergeStyles(list) {
     const out = {}, n = list.length;
     for (const k of ['rateMul', 'ampMul', 'centerShift', 'varOff', 'tease', 'intensityBias', 'jitterMul', 'exp']) out[k] = list.reduce((a, s) => a + fin(s?.[k], k.endsWith('Mul') ? 1 : 0), 0) / n;
     out.motifs = {};
-    for (const s of list) for (const [id, v] of Object.entries(s?.motifs || {})) out.motifs[id] = (out.motifs[id] ?? 0) + v / n;
+    out.phaseMotifs = {};
+    for (const s of list) {
+        for (const [id, v] of Object.entries(s?.motifs || {})) out.motifs[id] = (out.motifs[id] ?? 0) + v / n;
+        for (const [id, v] of Object.entries(s?.phaseMotifs || {})) out.phaseMotifs[id] = (out.phaseMotifs[id] ?? 0) + v / n;
+    }
     return out;
 }
 
@@ -311,7 +320,7 @@ export function synthesize({ lib, intent, prefs, limits, durationMs, startPos = 
             // now and then, even when dialed in, try a less-proven phrase (that's how new favorites and combos get found)
             : fromMotif(pickMotif(motifs, prefs, act, prev, tg.rate, tg.explore, recent,
                 !intent.climax && Math.random() < Math.max(0.07 * Math.min(1, prefs?.exploreBias ?? 1), 0.5 * tg.explore),
-                it.style?.motifs, !!intent.climax, { phase, preferMotif }), tg, phraseMs, clamp(pos, 0, 100));
+                it.style?.motifs, !!intent.climax, { phase, ownPhase: it.style?.phaseMotifs, preferMotif }), tg, phraseMs, clamp(pos, 0, 100));
         const i0 = actions.length - 1;
         for (const [dur, p] of phrase.strokes) {
             t += dur;

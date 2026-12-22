@@ -87,6 +87,13 @@
 .handy-pic-rate span { cursor: pointer; padding: 1px 4px; }
 .handy-img-test { display: block; max-width: 160px; margin-top: 4px; border-radius: 6px; }
 
+/* Taste, Character & Signature Inspector */
+.handy-inspector { margin-top: 6px; padding: 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.18); font-size: 0.85em; display: flex; flex-direction: column; gap: 6px; }
+.handy-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.08); margin: 2px 2px 0 0; }
+.handy-chip button, .handy-insp-row button { background: transparent; border: 1px solid rgba(255, 255, 255, 0.22); color: inherit; border-radius: 4px; cursor: pointer; padding: 0 5px; font-size: 0.85em; line-height: 1.4; }
+.handy-insp-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.handy-insp-row span:last-child { display: inline-flex; gap: 4px; }
+
 
 /* Handy Adaptive in Marinara Engine: the SillyTavern classes and theme variables
    the extension's markup expects, mapped to Marinara's theme (light/dark/custom).

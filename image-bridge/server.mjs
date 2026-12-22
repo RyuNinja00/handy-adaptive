@@ -7,8 +7,20 @@ import net from 'node:net';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.HANDY_IMAGE_PORT || 38765);
+const EXPLICIT_ORIGINS = Boolean(process.env.HANDY_IMAGE_ORIGINS);
 const ALLOWED_ORIGINS = (process.env.HANDY_IMAGE_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000')
   .split(',').map(x => x.trim()).filter(Boolean);
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  if (EXPLICIT_ORIGINS) return false;
+  try {
+    const u = new URL(origin);
+    if (!['http:', 'https:'].includes(u.protocol)) return false;
+    const h = u.hostname.replace(/^\[|\]$/g, '');
+    return h === 'localhost' || !isPublicIp(h);
+  } catch { return false; }
+}
 const CACHE_MS = 15 * 60 * 1000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const cache = new Map();
@@ -168,18 +180,19 @@ async function searchImage(query) {
 }
 
 function cors(res, origin) {
-  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Image-Source, X-Search-URL, X-Matched-Query');
   }
 }
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   cors(res, origin);
   res.setHeader('Cache-Control', 'no-store');
-  if (origin && !ALLOWED_ORIGINS.includes(origin)) { res.writeHead(403); return res.end('Origin not allowed'); }
+  if (origin && !isAllowedOrigin(origin)) { res.writeHead(403); return res.end('Origin not allowed'); }
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
   const url = new URL(req.url, 'http://localhost');

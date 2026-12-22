@@ -267,6 +267,7 @@ function selectChat(chatId) {
     if (selected === chatId) return loading;
     const old = selected;
     selected = chatId; scene.chatId = null;
+    scene.characters.length = 0; scene.characterId = undefined; scene.groupId = null; scene.name2 = '';
     const ticket = ++navigation;
     if (old) syncPrompt(old, '');
     eventSource.emit(eventTypes.CHAT_CHANGED, chatId);
@@ -274,6 +275,7 @@ function selectChat(chatId) {
     document.querySelectorAll('[data-handy-image-poc], [data-handy-viewing]').forEach(el => el.remove());
     loading = chatId ? loadScene(chatId, ticket).then(() => {
         if (ticket !== navigation) return;
+        window.handyAdaptive?.chars?.current?.();
         window.handyAdaptive?.refreshPrompt?.();
         window.handyAdaptive?.refreshUi?.();
         recent(chatId).then(rows => {
@@ -402,7 +404,7 @@ async function hookedFetch(input, init) {
     const loadingScene = selectChat(chatId), ticket = navigation;
     let stopTicket = window.handyAdaptive?.stopGeneration();
     const current = () => ticket === navigation && generation === turn && scene.chatId === chatId && stopTicket === window.handyAdaptive?.stopGeneration();
-    let before = null;
+    let before = new Map();
     try {
         await loadingScene;
         if (ticket !== navigation) return nativeFetch.apply(window, arguments);
@@ -420,11 +422,12 @@ async function hookedFetch(input, init) {
             if (draftIdx >= 0) eventSource.emit(eventTypes.GROUP_MEMBER_DRAFTED, draftIdx);
         }
         // the AI must see this turn's instructions (don't hold the reply up for long)
-        await syncPrompt();
-        before = new Map((await recent(chatId)).map((m) => [m.id, m.content]));
+        try { await syncPrompt(); } catch (e) { console.warn('[Handy] prompt sync failed', e); }
+        try { before = new Map((await recent(chatId)).map((m) => [m.id, m.content])); }
+        catch (e) { console.warn('[Handy] could not snapshot recent messages', e); }
     } catch (e) { console.warn('[Handy]', e); }
     const res = await nativeFetch.call(window, input, init);
-    if (res.ok && before && current()) {
+    if (res.ok && current()) {
         let copy = null;
         try { copy = res.clone(); } catch { /* not cloneable */ }
         if (copy) afterReply(copy, chatId, before, current);
@@ -452,6 +455,7 @@ const settingsWin = $(`
   <div class="handy-st-compat">
     <div id="handy-st-ai" class="handy-st-small"></div>
     <div class="menu_button" id="handy-st-hide-tags">Hide device tags in chat</div>
+    <div class="menu_button" id="handy-st-clean-lore">Clean up unused Handy lorebooks</div>
     <div class="menu_button" id="handy-st-test-image" role="button" tabindex="0">🖼 Test inline image (POC)</div>
     <label class="handy-st-small"><input type="checkbox" id="handy-st-auto-images"> Show real images for AI picture requests (including games)</label>
     <div class="handy-st-small">Requires local image bridge: <code>node image-bridge/server.mjs</code> (port 38765).</div>
@@ -461,6 +465,25 @@ const settingsWin = $(`
 </div>`).appendTo(document.body);
 settingsWin.find('.handy-st-close').on('click', () => settingsWin.prop('hidden', true));
 settingsWin.find('#handy-st-hide-tags').on('click', () => ensureHideRegex({ quiet: false }));
+async function cleanupUnusedLorebooks() {
+    try {
+        const list = asList(await mapi('GET', '/lorebooks'));
+        const prefix = `${LORE_NAME} · `;
+        const keep = scene.chatId ? `${prefix}${scene.chatId}` : null;
+        let removed = 0;
+        for (const lb of list) {
+            if (!lb?.id || typeof lb.name !== 'string') continue;
+            if (!lb.name.startsWith(prefix) || lb.name === keep) continue;
+            await mapi('DELETE', `/lorebooks/${enc(lb.id)}`);
+            if (lb.chatId) books.delete(lb.chatId);
+            removed++;
+        }
+        compatToast(removed ? `Removed ${removed} unused Handy lorebook${removed === 1 ? '' : 's'}` : 'No unused Handy lorebooks found', 'success');
+    } catch (e) {
+        compatToast(`Couldn't clean up Handy lorebooks: ${e.message}`, 'error');
+    }
+}
+settingsWin.find('#handy-st-clean-lore').on('click', () => cleanupUnusedLorebooks());
 
 // ---------------------------------------------------------------- generated pictures (Marinara's image connections)
 // index.js asks for a picture; it is drawn by one of the image connections set up in Marinara (Connections →
@@ -1168,6 +1191,7 @@ function pickMotif(motifs, prefs, act, prev, rate, explore, recent = {}, curious
     const finishers = climax ? prefs?.finishers || {} : null;
     const scores = prefs?.motifs || {}, trans = prefs?.trans || {};
     const phaseScores = opts?.phase ? prefs?.phaseMotifs || null : null;
+    const ownPhase = opts?.phase && opts?.ownPhase ? opts.ownPhase : null;
     const prefer = opts?.preferMotif || null;
     const beta = curious ? 0.3 : lerp(3.0, 0.8, explore);  // how greedy the choice is
     return pickWeighted(motifs, (m) => {
@@ -1177,6 +1201,10 @@ function pickMotif(motifs, prefs, act, prev, rate, explore, recent = {}, curious
         if (phaseScores) {
             const ps = phaseScores[`${opts.phase}:${m.id}`];
             if (ps !== undefined) value += 1.1 * ps;
+        }
+        if (ownPhase) {
+            const ops = ownPhase[`${opts.phase}:${m.id}`];
+            if (ops !== undefined) value += 0.9 * ops;
         }
         if (prev) {
             value += tk !== undefined ? 2.4 * tk
@@ -1307,7 +1335,11 @@ function mergeStyles(list) {
     const out = {}, n = list.length;
     for (const k of ['rateMul', 'ampMul', 'centerShift', 'varOff', 'tease', 'intensityBias', 'jitterMul', 'exp']) out[k] = list.reduce((a, s) => a + fin(s?.[k], k.endsWith('Mul') ? 1 : 0), 0) / n;
     out.motifs = {};
-    for (const s of list) for (const [id, v] of Object.entries(s?.motifs || {})) out.motifs[id] = (out.motifs[id] ?? 0) + v / n;
+    out.phaseMotifs = {};
+    for (const s of list) {
+        for (const [id, v] of Object.entries(s?.motifs || {})) out.motifs[id] = (out.motifs[id] ?? 0) + v / n;
+        for (const [id, v] of Object.entries(s?.phaseMotifs || {})) out.phaseMotifs[id] = (out.phaseMotifs[id] ?? 0) + v / n;
+    }
     return out;
 }
 
@@ -1356,7 +1388,7 @@ function synthesize({ lib, intent, prefs, limits, durationMs, startPos = 50, pre
             // now and then, even when dialed in, try a less-proven phrase (that's how new favorites and combos get found)
             : fromMotif(pickMotif(motifs, prefs, act, prev, tg.rate, tg.explore, recent,
                 !intent.climax && Math.random() < Math.max(0.07 * Math.min(1, prefs?.exploreBias ?? 1), 0.5 * tg.explore),
-                it.style?.motifs, !!intent.climax, { phase, preferMotif }), tg, phraseMs, clamp(pos, 0, 100));
+                it.style?.motifs, !!intent.climax, { phase, ownPhase: it.style?.phaseMotifs, preferMotif }), tg, phraseMs, clamp(pos, 0, 100));
         const i0 = actions.length - 1;
         for (const [dur, p] of phrase.strokes) {
             t += dur;
@@ -1680,6 +1712,7 @@ const DEFAULTS = {
     rouletteMinutes: 3,         // porn roulette: minutes between spins
     styleProfile: 'Background', // connection profile that reads character cards for their style ('' = keywords only)
     charStyles: true,           // each character moves the Handy their own way (read from the card, refined by feedback)
+    predictivePacing: false,    // opt-in: auto-progress to a learned successor act when past keptSec without a new tag
     characters: {},             // character key (avatar) -> their style and history with you
     library: null,              // imported motion_library.json (null = starter profiles)
     profile: null,
@@ -2651,7 +2684,7 @@ const chars = {
                 const seed = seedStyle(card.text); r.traits = seed.traits; r.hits = seed.hits; r.hash = h; r.source = 'words'; save();
             }
         }
-        r.learned = { ...EMPTY_LEARNED(), ...r.learned }; r.motifs ??= {}; r.acts ??= {};
+        r.learned = { ...EMPTY_LEARNED(), ...r.learned }; r.motifs ??= {}; r.phaseMotifs ??= {}; r.actTrans ??= {}; r.acts ??= {};
         // A better reading from a language model, once per card (and again if the card changes).
         if (card && !r.custom && r.aiHash !== r.hash && !this.tried.has(key + r.hash)) this.aiRead(key).catch(() => {});
         return r;
@@ -2708,7 +2741,7 @@ const chars = {
     actives() { return [this.current(), this.partnerRec()].filter(Boolean); },
     // What the synthesizer needs for whoever is acting: { intent: { style } | { styles, duet }, keys }.
     cast() {
-        const fx = (r) => ({ ...styleEffect(r.traits, r.learned), motifs: r.motifs });
+        const fx = (r) => ({ ...styleEffect(r.traits, r.learned), motifs: r.motifs, phaseMotifs: r.phaseMotifs });
         const a = this.current(), b = a ? this.partnerRec() : null;
         if (a && b) return { intent: { styles: [fx(a), fx(b)], duet: this.duet }, keys: [this.activeKey(), this.partner] };
         return { intent: { style: a ? fx(a) : null }, keys: [] };
@@ -2729,7 +2762,7 @@ const chars = {
             x.finishes ? `finished ${x.finishes}×${x.finishedWith?.length ? ` (${x.finishedWith.slice(-2).join('; ')})` : ''}` : 'did not finish', x.loves ? `${x.loves} ❤` : ''].filter(Boolean).join(', ');
     },
     // What the synthesizer needs: the style's effect on motion, plus the character's own favourite phrases.
-    effect() { const r = this.current(); return r ? { ...styleEffect(r.traits, r.learned), motifs: r.motifs } : null; },   // the character in control alone
+    effect() { const r = this.current(); return r ? { ...styleEffect(r.traits, r.learned), motifs: r.motifs, phaseMotifs: r.phaseMotifs } : null; },   // the character in control alone
     act(r, act) { return (r.acts[act] ??= { n: 0, score: 0 }); },
     // A tag (or your choice on the panel) while this character is in control: remember their habits.
     noteTag(act, intensity) {
@@ -2811,19 +2844,30 @@ function creditMotifs(reward, windowMs = 8000, alpha = 0.3) {
         reinforce(pr.motifs, u.motif, reward, a);
         reinforce(pr.phaseMotifs, `${band}:${u.motif}`, reward, a);
         // and the favourites of whoever was doing it: in a duet, the one whose turn it was
-        for (const r of (u.who ? [chars.get(u.who)].filter(Boolean) : all)) reinforce(r.motifs, u.motif, reward, a);
+        for (const r of (u.who ? [chars.get(u.who)].filter(Boolean) : all)) {
+            reinforce(r.motifs, u.motif, reward, a);
+            reinforce(r.phaseMotifs, `${band}:${u.motif}`, reward, a);
+        }
         const pv = u.orn ? null : before(i);
         if (pv) reinforce(pr.trans, `${pv}>${u.motif}`, reward, a);
         if (w >= 0.5 && (!u.rated || Math.sign(u.rated) !== Math.sign(reward))) countRating(u.motif, reward);
         if (w >= 0.5 || !u.rated) u.rated = reward;
     }
     pruneTrans();
-    for (const r of all) { const k = Object.keys(r.motifs); if (k.length > 400) k.sort((x, y) => Math.abs(r.motifs[x]) - Math.abs(r.motifs[y])).slice(0, k.length - 300).forEach((x) => delete r.motifs[x]); }
+    for (const r of all) {
+        for (const [m, hi, lo] of [[r.motifs, 400, 300], [r.phaseMotifs, 400, 300], [r.actTrans, 80, 60]]) {
+            const k = Object.keys(m || {});
+            if (k.length > hi) k.sort((x, y) => Math.abs(m[x]) - Math.abs(m[y])).slice(0, k.length - lo).forEach((x) => delete m[x]);
+        }
+    }
 }
 function creditActTrans(reward, alpha = 0.25) {
     const prev = actEngine.prevAct, cur = actEngine.intent.act;
     if (!prev || !cur || prev === cur || Date.now() - actEngine.actSwitchedAt > 90000) return;
-    reinforce(S().profile.actTrans, `${prev}>${cur}`, reward, alpha);
+    const key = `${prev}>${cur}`;
+    reinforce(S().profile.actTrans, key, reward, alpha);
+    const r = chars.current();
+    if (r) reinforce(r.actTrans, key, reward, alpha);
 }
 // A phrase you have turned down three times, more than twice as often as you liked it, is retired
 // for good (Reset under Learned taste brings it back). Up to then, "Not this" only makes it rarer.
@@ -2866,6 +2910,33 @@ function implicitLearn() {
             if (r.traits.exp + r.learned.expGain < 0.85) r.learned.expGain = Math.min(0.45, r.learned.expGain + 0.008);
         }
         save();
+    }
+}
+let lastAutoShift = 0, lastAutoCheck = 0;
+function maybePredictiveShift() {
+    const s = S(), now = Date.now();
+    if (!s.predictivePacing || !s.enabled || !actEngine.running || paused || climax.active || hold || game.active || calib.active) return;
+    if (now - lastAutoCheck < 5000 || now - lastAutoShift < 45000 || now - lastActivity >= 180000) return;
+    lastAutoCheck = now;
+    const cur = actEngine.intent.act; if (!cur) return;
+    const pr = s.profile, curA = pr.acts?.[cur];
+    const kept = curA?.keptSec;
+    const onFor = (now - actEngine.keptSince) / 1000;
+    if (!kept || kept < 25 || onFor < kept * 0.9) return;
+    const lib = LIB(), r = chars.current();
+    const candidates = Object.keys(lib.acts).filter((a) => a !== cur).map((a) => {
+        const key = `${cur}>${a}`;
+        const score = (pr.actTrans?.[key] || 0) + 0.8 * (r?.actTrans?.[key] || 0);
+        return { act: a, score };
+    }).filter((x) => x.score > 0.2).sort((a, b) => b.score - a.score);
+    lastAutoShift = now;
+    if (candidates.length) {
+        const nextAct = candidates[0].act;
+        const nextIv = clamp(actEngine.intent.intensity + 0.05, 0.2, 0.95);
+        logEvent('auto-shift:' + nextAct);
+        enqueue(() => actEngine.running && actEngine.apply({ act: nextAct, intensity: nextIv, _cue: true }));
+    } else {
+        enqueue(() => actEngine.running && actEngine.regen());
     }
 }
 function logEvent(kind) {
@@ -4428,7 +4499,7 @@ function feedback(kind) {
     }
     if (actEngine.running) {
         const i = actEngine.intent, a = actPrefs(i.act);
-        if (f.act) { f.act(i); absorb(0.15); }
+        if (f.act) { f.act(i); absorb(0.15); evolveSignature(); }
         if (kind === 'love' || kind === 'nope') focus.credit(kind === 'love' ? 'loves' : 'nopes');
         if (kind === 'love') play.love();
         if (kind === 'love') { absorb(0.5); creditMotifs(REWARD.love); creditActTrans(REWARD.love, 0.25); creditSignature('loves'); a.score = a.score * 0.9 + 1.5; a.loves++; }
@@ -4456,11 +4527,25 @@ function activeMotifNow() {
     const cur = [...actEngine.used].reverse().find((u) => u.motif && !u.orn && u.from <= now && u.to >= now - 3000);
     return cur?.motif || actEngine.lastMotif || null;
 }
-function creditSignature(field) {
+function activeSignature() {
     const mv = chars.lastMove;
-    if (!mv || mv.act !== actEngine.intent.act || Date.now() - mv.t > 600000) return;
-    const f = S().profile.favorites.find((x) => x.name === mv.name && (x.owner ?? null) === (mv.owner ?? null));
+    if (!mv || mv.act !== actEngine.intent.act || Date.now() - mv.t > 600000) return null;
+    if ((mv.owner ?? null) !== (chars.activeKey() ?? null)) return null;
+    return S().profile.favorites.find((x) => x.name === mv.name && (x.owner ?? null) === (mv.owner ?? null)) || null;
+}
+function creditSignature(field) {
+    const f = activeSignature();
     if (f) { f.stats ??= { uses: 0, loves: 0, edges: 0, finishes: 0 }; f.stats[field] = (f.stats[field] || 0) + 1; }
+}
+function evolveSignature(rate = 0.15) {
+    const f = activeSignature();
+    if (!f || f.kind !== 'act' || !f.intent) return;
+    const cur = actEngine.intent;
+    for (const k of ['speedMul', 'ampMul', 'depthOff', 'varOff', 'intensity']) {
+        if (Number.isFinite(cur[k]) && Number.isFinite(f.intent[k])) {
+            f.intent[k] = +(f.intent[k] + rate * (cur[k] - f.intent[k])).toFixed(3);
+        }
+    }
 }
 function saveFavorite() {
     const label = actEngine.running ? actEngine.intent.act : hamp.pattern;
@@ -5108,7 +5193,11 @@ const ui = {
     <hr>
     <b>Learned taste</b>
     <label>Try new things <span class="flex-container"><input type="range" id="handy_explore" min="0" max="2" step="0.1"><span id="handy_explore_v"></span></span></label>
+    <label class="checkbox_label"><input type="checkbox" id="handy_predictive_pacing"> Predictive pacing (auto-progress when past your learned duration)</label>
     <small id="handy_profile_summary"></small>
+    <details id="handy_inspector"><summary>Taste, Character &amp; Signature Inspector</summary>
+      <div id="handy_inspector_body" class="handy-inspector"></div>
+    </details>
     <b>What gets you there</b>
     <small id="handy_focus_summary"></small>
     <div class="flex-container"><div id="handy_focus_reset" class="menu_button">Forget what I watch</div></div>
@@ -5144,7 +5233,7 @@ const ui = {
         bind('#handy_auto', 'autoReplyOnFeedback', 'checked'); bind('#handy_show_panel', 'showPanel', 'checked');
         bind('#handy_close', 'closeAction'); bind('#handy_safeword', 'safeword'); bind('#handy_appid', 'appId');
         bind('#handy_finish', 'finishAction'); bind('#handy_detect', 'detectClimax', 'checked'); bind('#handy_session_check', 'sessionCheck', 'checked');
-        bind('#handy_charstyles', 'charStyles', 'checked');
+        bind('#handy_charstyles', 'charStyles', 'checked'); bind('#handy_predictive_pacing', 'predictivePacing', 'checked');
         bind('#handy_wpm', 'readWpm'); bind('#handy_arousal', 'arousalMeter', 'checked'); bind('#handy_videos_on', 'videoLinks', 'checked'); bind('#handy_pics_on', 'picLinks', 'checked');
         bind('#handy_img_on', 'imageGen', 'checked'); bind('#handy_img_conn', 'imageConnection'); bind('#handy_img_edit', 'imageEditConnection'); bind('#handy_img_style', 'imageStyle'); bind('#handy_img_gap', 'imageGapSec');
         $('#handy_img_on').on('change', () => { ui.refresh(); updatePrompt(); });
@@ -5206,13 +5295,31 @@ const ui = {
         }));
         $('#handy_lib_reset').on('click', () => { S().library = null; save(); ui.refresh(); updatePrompt(); });
         $('#handy_export').on('click', () => {
-            const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify({ ...S().profile, characters: S().characters }, null, 2)], { type: 'application/json' })), download: 'handy-profile.json' }); a.click();
+            const url = URL.createObjectURL(new Blob([JSON.stringify({ ...S().profile, characters: S().characters }, null, 2)], { type: 'application/json' }));
+            const a = Object.assign(document.createElement('a'), { href: url, download: 'handy-profile.json' }); a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
         });
         $('#handy_import').on('click', () => pickFile((j) => {
             const { characters, ...taste } = j || {};
-            S().profile = { ...EMPTY_PROFILE(), ...taste };
+            const base = EMPTY_PROFILE(), merged = { ...base, ...taste };
+            for (const k of Object.keys(base)) {
+                if (merged[k] === null || merged[k] === undefined || (Array.isArray(base[k]) && !Array.isArray(merged[k])) || (typeof base[k] === 'object' && base[k] && !Array.isArray(base[k]) && (typeof merged[k] !== 'object' || Array.isArray(merged[k])))) merged[k] = base[k];
+            }
+            S().profile = merged;
             if (characters && typeof characters === 'object' && !Array.isArray(characters)) { S().characters = characters; chars.seen.clear(); }
             save(); ui.refresh(); updatePrompt(); toast('Profile imported', 'success'); }));
+        $('#handy_inspector_body').on('click', '[data-unban]', function () {
+            const id = this.dataset.unban, pr = S().profile;
+            if (id === '__all__') pr.banned = {};
+            else { delete pr.banned[id]; if (pr.motifStats?.[id]) pr.motifStats[id].nope = 0; }
+            save(); ui.refresh(); updatePrompt(); toast(id === '__all__' ? 'Unbanned all phrases' : `Unbanned ${id}`, 'success');
+        }).on('click', '[data-sig-play]', function () {
+            const f = S().profile.favorites[Number(this.dataset.sigPlay)];
+            if (f) enqueue(() => playFavorite(f));
+        }).on('click', '[data-sig-del]', function () {
+            const idx = Number(this.dataset.sigDel), pr = S().profile;
+            if (pr.favorites[idx]) { const nm = pr.favorites[idx].name; pr.favorites.splice(idx, 1); save(); ui.refresh(); updatePrompt(); toast(`Removed “${nm}”`, 'info'); }
+        });
         $('#handy_focus_reset').on('click', () => { if (confirm('Forget what the AI has learned about the porn you watch and what gets you there?')) { delete S().profile.focus; focus.cur = null; focus.prev = []; save(); ui.refresh(); updatePrompt(); } });
         $('#handy_reset').on('click', () => { if (confirm('Erase everything the AI has learned about your taste? (The motion library is kept.)')) {
             S().profile = EMPTY_PROFILE();
@@ -5380,6 +5487,24 @@ const ui = {
         $('#handy_profile_summary').text(trained.length
             ? trained.map(([k, a]) => { const x = exploration(pr, k); return `${k}: ${x > 0.6 ? 'still exploring' : x > 0.25 ? 'learning your taste' : 'dialed in'} (${a.n} ratings), speed x${a.rateMul.toFixed(2)}, length x${a.ampMul.toFixed(2)}, ${a.centerShift >= 0 ? 'tip' : 'base'} ${Math.abs(a.centerShift).toFixed(0)}, ★${a.score.toFixed(1)}`; }).join(' · ') + ` · ${Object.keys(pr.motifs).length} phrases and ${Object.keys(pr.trans).length} combos rated`
             : 'Nothing learned yet — use ❤ / 👎 and the adjust buttons while playing.');
+        const insp = [];
+        const flows = Object.entries(pr.actTrans || {}).filter(([, v]) => v > 0.15).sort((a, b) => b[1] - a[1]).slice(0, 5);
+        insp.push(`<div><b>Learned progressions:</b> ${flows.length ? flows.map(([k, v]) => `${esc(k.replace('>', ' → '))} (${v.toFixed(2)})`).join(' · ') : 'none yet'}</div>`);
+        const phRows = ['low', 'mid', 'high'].map((b) => {
+            const top = Object.entries(pr.phaseMotifs || {}).filter(([k, v]) => k.startsWith(b + ':') && v > 0.1).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${esc(k.slice(b.length + 1))} (${v.toFixed(1)})`);
+            return `${b}: ${top.length ? top.join(', ') : '—'}`;
+        });
+        insp.push(`<div><b>Phase favorites:</b> ${phRows.join(' | ')}</div>`);
+        const bannedIds = Object.keys(pr.banned || {}).filter((k) => pr.banned[k]);
+        insp.push(`<div><b>Banned phrases (${bannedIds.length}):</b> ${bannedIds.length ? bannedIds.slice(0, 12).map((id) => `<span class="handy-chip">${esc(id)} <button type="button" data-unban="${escA(id)}" title="Unban">✕</button></span>`).join(' ') + (bannedIds.length > 1 ? ' <button type="button" class="menu_button" data-unban="__all__">Unban all</button>' : '') : 'none'}</div>`);
+        const sigs = pr.favorites.map((f, i) => ({ f, i })).filter(({ f }) => !sr || !f.owner || f.owner === sel);
+        insp.push(`<div><b>Favorites &amp; signature moves (${sigs.length}):</b> ${sigs.length ? sigs.map(({ f, i }) => {
+            const st = f.stats || {};
+            const meta = [f.owner ? (s.characters?.[f.owner]?.name || 'char') : 'general', st.uses ? `${st.uses}×` : '', st.loves ? `${st.loves}❤` : '', st.edges ? `${st.edges}🔥` : '', st.finishes ? `${st.finishes}🥂` : ''].filter(Boolean).join(' · ');
+            return `<div class="handy-insp-row"><span><b>${esc(f.name)}</b> <small>(${esc(meta)})</small></span><span><button type="button" data-sig-play="${i}" title="Play">▶</button><button type="button" data-sig-del="${i}" title="Delete">✕</button></span></div>`;
+        }).join('') : 'none saved yet'}</div>`);
+        const inspHtml = insp.join('');
+        if ($('#handy_inspector_body').data('h') !== inspHtml) $('#handy_inspector_body').html(inspHtml).data('h', inspHtml);
     },
     arousal() {
         const pct = Math.round(arousal.level * 100);
@@ -5449,7 +5574,7 @@ jQuery(() => {
     });
     // A game that hasn't had a reply yet goes with you to the new chat: in Marinara the extension only learns
 // which chat you're in when you send a message, so "open a chat, press Start, say hi" must keep the game.
-    c.eventSource.on(ev.CHAT_CHANGED, () => { hold = false; direction = ''; currentMoment = previousMoment = null; cast.cur = null; stopAll(); if (!(game.active && !game.replies)) game.reset(); focus.clear(); pending = []; images.reset(); edges = 0; chars.who = null; chars.speaker = null; chars.partner = null; chars.current(); ui.refresh(); updatePrompt(); });
+    c.eventSource.on(ev.CHAT_CHANGED, () => { hold = false; direction = ''; currentMoment = previousMoment = null; cast.cur = null; stopAll(); if (!(game.active && !game.replies)) game.reset(); focus.clear(); pending = []; images.reset(); edges = 0; chars.who = null; chars.speaker = null; chars.partner = null; chars.lastMove = null; chars.current(); ui.refresh(); updatePrompt(); });
     const escKey = e => { if (e.key === 'Escape' && S().enabled && S().escStops && !paused) userPause('Esc'); };
     document.addEventListener('keydown', escKey);
     const unloading = () => {
@@ -5466,7 +5591,7 @@ jQuery(() => {
         images.reset();
     });
     S().profile.sessions++; save(); updatePrompt();
-    setInterval(() => { arousal.tick(); focus.tick(1); game.tick(1); }, 1000);
+    setInterval(() => { arousal.tick(); focus.tick(1); game.tick(1); maybePredictiveShift(); }, 1000);
     window.handyAdaptive = { actEngine, hamp, calib, chars, climax, arousal, game, focus, play, secrets, videos, cleanQuery, images, cast, triggers, confess, ladder, story, voice, hr, setups, proseCues, feedback, stop: stopAll, userPause, resumeMotion, steer, stopGeneration: () => stopGeneration, refreshPrompt: updatePrompt, refreshUi: () => ui.refresh(), active: anyActive, run: (a) => enqueue(() => runCommand(a)), api, api3, profile: () => S().profile, library: LIB };
 });
 

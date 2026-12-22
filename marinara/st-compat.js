@@ -252,6 +252,7 @@ function selectChat(chatId) {
     if (selected === chatId) return loading;
     const old = selected;
     selected = chatId; scene.chatId = null;
+    scene.characters.length = 0; scene.characterId = undefined; scene.groupId = null; scene.name2 = '';
     const ticket = ++navigation;
     if (old) syncPrompt(old, '');
     eventSource.emit(eventTypes.CHAT_CHANGED, chatId);
@@ -259,6 +260,7 @@ function selectChat(chatId) {
     document.querySelectorAll('[data-handy-image-poc], [data-handy-viewing]').forEach(el => el.remove());
     loading = chatId ? loadScene(chatId, ticket).then(() => {
         if (ticket !== navigation) return;
+        window.handyAdaptive?.chars?.current?.();
         window.handyAdaptive?.refreshPrompt?.();
         window.handyAdaptive?.refreshUi?.();
         recent(chatId).then(rows => {
@@ -387,7 +389,7 @@ async function hookedFetch(input, init) {
     const loadingScene = selectChat(chatId), ticket = navigation;
     let stopTicket = window.handyAdaptive?.stopGeneration();
     const current = () => ticket === navigation && generation === turn && scene.chatId === chatId && stopTicket === window.handyAdaptive?.stopGeneration();
-    let before = null;
+    let before = new Map();
     try {
         await loadingScene;
         if (ticket !== navigation) return nativeFetch.apply(window, arguments);
@@ -405,11 +407,12 @@ async function hookedFetch(input, init) {
             if (draftIdx >= 0) eventSource.emit(eventTypes.GROUP_MEMBER_DRAFTED, draftIdx);
         }
         // the AI must see this turn's instructions (don't hold the reply up for long)
-        await syncPrompt();
-        before = new Map((await recent(chatId)).map((m) => [m.id, m.content]));
+        try { await syncPrompt(); } catch (e) { console.warn('[Handy] prompt sync failed', e); }
+        try { before = new Map((await recent(chatId)).map((m) => [m.id, m.content])); }
+        catch (e) { console.warn('[Handy] could not snapshot recent messages', e); }
     } catch (e) { console.warn('[Handy]', e); }
     const res = await nativeFetch.call(window, input, init);
-    if (res.ok && before && current()) {
+    if (res.ok && current()) {
         let copy = null;
         try { copy = res.clone(); } catch { /* not cloneable */ }
         if (copy) afterReply(copy, chatId, before, current);
@@ -437,6 +440,7 @@ const settingsWin = $(`
   <div class="handy-st-compat">
     <div id="handy-st-ai" class="handy-st-small"></div>
     <div class="menu_button" id="handy-st-hide-tags">Hide device tags in chat</div>
+    <div class="menu_button" id="handy-st-clean-lore">Clean up unused Handy lorebooks</div>
     <div class="menu_button" id="handy-st-test-image" role="button" tabindex="0">🖼 Test inline image (POC)</div>
     <label class="handy-st-small"><input type="checkbox" id="handy-st-auto-images"> Show real images for AI picture requests (including games)</label>
     <div class="handy-st-small">Requires local image bridge: <code>node image-bridge/server.mjs</code> (port 38765).</div>
@@ -446,6 +450,25 @@ const settingsWin = $(`
 </div>`).appendTo(document.body);
 settingsWin.find('.handy-st-close').on('click', () => settingsWin.prop('hidden', true));
 settingsWin.find('#handy-st-hide-tags').on('click', () => ensureHideRegex({ quiet: false }));
+async function cleanupUnusedLorebooks() {
+    try {
+        const list = asList(await mapi('GET', '/lorebooks'));
+        const prefix = `${LORE_NAME} · `;
+        const keep = scene.chatId ? `${prefix}${scene.chatId}` : null;
+        let removed = 0;
+        for (const lb of list) {
+            if (!lb?.id || typeof lb.name !== 'string') continue;
+            if (!lb.name.startsWith(prefix) || lb.name === keep) continue;
+            await mapi('DELETE', `/lorebooks/${enc(lb.id)}`);
+            if (lb.chatId) books.delete(lb.chatId);
+            removed++;
+        }
+        compatToast(removed ? `Removed ${removed} unused Handy lorebook${removed === 1 ? '' : 's'}` : 'No unused Handy lorebooks found', 'success');
+    } catch (e) {
+        compatToast(`Couldn't clean up Handy lorebooks: ${e.message}`, 'error');
+    }
+}
+settingsWin.find('#handy-st-clean-lore').on('click', () => cleanupUnusedLorebooks());
 
 // ---------------------------------------------------------------- generated pictures (Marinara's image connections)
 // index.js asks for a picture; it is drawn by one of the image connections set up in Marinara (Connections →

@@ -8,7 +8,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY trainer/trainer.py trainer/review.html /app/trainer/
+COPY trainer/ /app/trainer/
 
 # /config keeps your training (handy_cache) and the finished motion_library.json. Back it up: after you
 # delete videos it is the only copy of what was learned from them.

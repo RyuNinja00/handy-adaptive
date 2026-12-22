@@ -24,6 +24,72 @@ Extract the ZIP, start LM Studio with a vision model on port 1234 and double-cli
 2. Reload. Open **Extensions → Handy Adaptive**, paste your connection key, set your max speed and stroke limits, and click **Test connection**.
 3. Train a motion library from your videos. See **[TRAINING.md](TRAINING.md)**. Until you do, it uses rough starter profiles.
 
+## How to Use
+
+### 1. Basic Start
+1. **Connect your Handy**: Open **Extensions → Handy Adaptive** (or click the **⚙** gear icon on the floating Handy panel in Marinara), paste your Handy **Connection Key**, set your **Max speed** and **Stroke limits**, and click **Test connection**.
+   - *Firmware 4 users*: Add your Handy **API v3 Application ID** and select **Buffered streaming** as the Transport for the smoothest playback.
+2. **Import a Motion Library (optional to start)**: Click **Import motion_library.json** under *Motion library* if you've trained one from your scripted videos (see [TRAINING.md](TRAINING.md)). Otherwise, the extension starts with built-in starter profiles.
+3. **Calibrate to your body**: Press the **📏** button on the panel (or **Calibrate to my body** in settings) to set your **tip** and **base** positions slowly and safely. On future sessions, Handy Adaptive asks whether your setup is the same before moving; save multiple positions (lying down, sitting, mount) under **Saved setups**.
+4. **Start a session**: Open any 1-on-1 or group chat and send a message—the AI controls motion automatically with hidden `<handy .../>` tags, adapting to each character's style. You can also start manually at any time by choosing an act in the panel dropdown and pressing **▶**.
+5. **Explore what it learned**: Open **Taste, Character & Signature Inspector** under *Learned taste* in settings to view your phase favorites (`low` / `mid` / `high`), learned category progressions, banned phrases (with one-click **Unban**), and signature move stats. Turn on **Predictive pacing** if you want the engine to automatically progress to a learned successor act whenever a stretch runs past your typical duration without a new AI tag.
+
+### 2. Using the Feedback Buttons
+While the device is moving, tap the panel buttons to steer in real time—every tap adjusts the current motion *and* trains your personal taste profile plus the active character's style:
+- Use **Faster / Slower**, **Longer / Shorter**, **Tip / Base**, and **Wilder / Smoother** to dial in the exact feel. If a character's **signature move** is playing, steering it also gently evolves that move's saved settings toward your sweet spot.
+- Tap **❤ Love this** when a phrase hits right (teaches phase-aware motif taste, phrase-to-phrase combos, and act progressions) or **👎 Not this** to swap away immediately (reaction-delay weighting avoids penalizing the previous phrase; three rejections retire a phrase until you unban it in the Inspector).
+- Tap **🔥 I'm close** when nearing the edge, **⚡ Finish me** to start a climax build, or **🥂 Finished** to wind down gently and log your strongest learning signal.
+
+### 3. Playing Games
+1. Pick a mode from the **Game selector** near the bottom of the floating panel:
+   - **Edging game** — character-led edging session with scene picks; she decides allow, ruin, or deny.
+   - **Porn roulette** — switches to a new scene every few minutes; score by getting through each scene without edging.
+   - **Goon trance** — slow, steady plateau where time on the edge is the score.
+   - **Mommy's stamina training** — structured stamina build toward a growing time goal, ending in a long finish.
+   - **Fucktoy**, **Daddy's girl**, **Two-girl rivalry**, **Watch party**, **Cuckqueen**, **Panty game**, and **Story mode** (a surprise chain of three games).
+2. Press **Start**. In SillyTavern the AI opens the game automatically; in Marinara, send a short message (e.g., *"ready"*) to trigger her opening reply.
+3. Follow the live game status bar and any mode-specific action buttons that appear below it (such as **Good girl** / **Yes, make daddy cum** / **Make her wait** in *Daddy's girl*, or focus choices in *Fucktoy*).
+4. After finishing, tap **💧 Small**, **💦 Good**, or **🌊 Huge** if prompted so the extension learns what works best. Press **End** at any time to stop the game.
+
+### 4. What Each Button Does
+
+#### Safety & Live Steering (Top of Panel)
+| Button / Control | What it does |
+|---|---|
+| **STOP** | Immediately halts the device, cancels queued reply tags, and pauses motion until you resume or start again. (**Esc**, typing `"stop"`, your safeword, or the physical button on the Handy also stop immediately.) |
+| **Paused by you · Resume motion** | Appears while paused after a manual stop; resumes motion when you're ready. |
+| **Hold here** | Locks in the current motion and tells the AI to stay right where it is without changing acts or intensity. |
+| **Surprise me** | Asks the engine to mix things up with a fresh variation or phrase. |
+| **Bring that back** | Recalls the previous scene and motion moment right before the last change. |
+
+#### Feedback & Learning Grid
+| Button | What it does |
+|---|---|
+| **Faster / Slower** | Steps speed up or down by ~15% right away and nudges your learned speed preference for this act (and active signature move). |
+| **Longer / Shorter** | Widens or tightens stroke length by ~15% and updates your learned amplitude preference. |
+| **Tip / Base** | Shifts the stroke center toward your calibrated tip or deeper toward your base. |
+| **Wilder / Smoother** | Increases or decreases stroke irregularity and variation. |
+| **❤ Love this** | Strong positive reward for the active phrase, phase band (`low`/`mid`/`high`), phrase transition, act progression, active character, and active signature move. |
+| **👎 Not this** | Rejects the active phrase (or active detail touch without penalizing the phrase before it) and swaps immediately. Three rejections retire a phrase until unbanned in the Inspector. |
+| **🔥 I'm close** | Records an edge, eases off immediately (unless in a climax push), updates your arousal pace, and tells the AI so it can edge, hold, or push you over. |
+| **⚡ Finish me** | Starts a steady climax build using your proven finishing motifs (or counts as begging in edging/permission games). |
+| **🥂 Finished** | Winds motion down gently (or stops at once, per settings), records the finishing act/motif/signature move, and opens the **How big?** rating buttons. |
+
+#### Playback, Calibration & Status Controls
+| Control | What it does |
+|---|---|
+| **Act picker + ▶** | Lets you manually pick any act in your motion library and start playing it immediately. |
+| **⭐ (Save favorite)** | Saves what is currently playing—including its defining motif—as a named favorite (or as the active character's **signature move**). |
+| **Favorites & signature moves menu** | Instantly replays any saved favorite or character signature move, prioritizing the active character's moves at the top. |
+| **📏 (Calibrate)** | Opens the guided tip-and-base calibration wizard (starts from your last marks if already calibrated). |
+| **Intensity slider** | Manually sets current intensity (`0.0` to `1.0`) in real time. |
+| **Setup selector** | Switches between saved body/mount calibrations (stops motion safely first). |
+| **Base ↔ Tip bar** | Shows live estimated sleeve position within your calibrated range. |
+| **Arousal bar (+ BPM)** | Shows the running arousal estimate and live Bluetooth heart-rate reading if a strap is connected. |
+| **Game selector + Start / End** | Picks a game mode and starts or ends the active game. |
+| **💧 Small / 💦 Good / 🌊 Huge** | Appears briefly after **🥂 Finished** to rate intensity of the finish for long-term learning. |
+| **⚙ (Marinara panel header)** | Opens the full Handy Adaptive settings window, including **Hide device tags in chat**, **Clean up unused Handy lorebooks**, **Predictive pacing**, and the **Taste, Character & Signature Inspector**. |
+
 ## How the AI controls it
 The AI writes hidden tags, for example:
 ```

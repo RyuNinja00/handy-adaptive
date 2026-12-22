@@ -41,9 +41,10 @@ const extensionSettings = { [MODULE]: stored.settings && typeof stored.settings 
     s.autoReplyOnFeedback = false;
     s.styleProfile = '';
 }
-let saveTimer = null;
-const saveSettingsDebounced = () => { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 800); };
+let saveTimer = null, saveDirty = false;
+const saveSettingsDebounced = () => { saveDirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(persist, 800); };
 async function persist() {
+    saveDirty = false;
     const copy = { ...extensionSettings[MODULE] };
     try {
         await marinara.storage.patch({ settings: copy });
@@ -82,7 +83,7 @@ const eventSource = {
     removeListener(ev, fn) { handlers[ev] = (handlers[ev] || []).filter((f) => f !== fn); },
     emit(ev, ...args) { for (const fn of handlers[ev] || []) { try { fn(...args); } catch (e) { console.warn('[Handy]', e); } } },
 };
-const eventTypes = { MESSAGE_RECEIVED: 'message_received', MESSAGE_SENT: 'message_sent', CHAT_CHANGED: 'chat_id_changed' };
+const eventTypes = { MESSAGE_RECEIVED: 'message_received', MESSAGE_SENT: 'message_sent', CHAT_CHANGED: 'chat_id_changed', GROUP_MEMBER_DRAFTED: 'group_member_drafted' };
 const scene = { chatId: null, chat: [], characters: [], characterId: undefined, groupId: null, name1: 'User', name2: '' };
 let promptText = '';
 
@@ -100,7 +101,8 @@ const SillyTavern = {
 // Characters and persona of a chat, shaped like SillyTavern's (avatar = a stable key for per-character styles)
 async function loadScene(chatId, ticket) {
     const chat = await mapi('GET', `/chats/${enc(chatId)}`).catch(() => ({}));
-    const ids = (parseMaybe(chat.characterIds, []) || []).filter((x) => typeof x === 'string');
+    let ids = (parseMaybe(chat.characterIds, []) || []).filter((x) => typeof x === 'string');
+    if (!ids.length && typeof chat.characterId === 'string' && chat.characterId) ids = [chat.characterId];
     const list = [];
     for (const id of ids) {
         try {
@@ -257,7 +259,8 @@ function selectChat(chatId) {
     document.querySelectorAll('[data-handy-image-poc], [data-handy-viewing]').forEach(el => el.remove());
     loading = chatId ? loadScene(chatId, ticket).then(() => {
         if (ticket !== navigation) return;
-        window.handyAdaptive?.refreshPrompt();
+        window.handyAdaptive?.refreshPrompt?.();
+        window.handyAdaptive?.refreshUi?.();
         recent(chatId).then(rows => {
             if (ticket !== navigation) return;
             rows.forEach(row => rememberLinks(chatId, row));
@@ -279,7 +282,10 @@ async function handOver(chatId, m, old) {
     handled.set(m.id, m.content);
     scheduleImagePreview(m.id, m.content);
     const text = old && m.content.startsWith(old) ? m.content.slice(old.length) : m.content;   // Continue: only the new part
-    const ch = scene.characters.find((c) => c.id === m.characterId);
+    const mName = String(m.characterName || m.name || '').trim().toLowerCase();
+    const ch = scene.characters.find((c) => m.characterId && c.id === m.characterId)
+        || (mName ? scene.characters.find((c) => String(c.name || '').trim().toLowerCase() === mName) : null)
+        || (scene.characters.length === 1 ? scene.characters[0] : null);
     const idx = mirror({ name: ch?.name || scene.name2 || 'Character', is_user: false, is_system: false, mes: text,
         original_avatar: ch?.avatar, send_date: Date.now(), extra: { marinara: { chatId, messageId: m.id, swipeIndex: m.activeSwipeIndex } } });
     eventSource.emit(eventTypes.MESSAGE_RECEIVED, idx);
@@ -389,6 +395,14 @@ async function hookedFetch(input, init) {
             const idx = mirror({ name: scene.name1, is_user: true, is_system: false, mes: body.userMessage, send_date: Date.now(), extra: {} });
             eventSource.emit(eventTypes.MESSAGE_SENT, idx);
             if (/^resume(?: motion)?[.!]?$/i.test(body.userMessage.trim())) stopTicket = window.handyAdaptive?.stopGeneration();
+        }
+        if (scene.characters.length > 1) {
+            const draftId = body.characterId || body.speakerId || body.memberId || null;
+            const draftName = String(body.characterName || body.speakerName || '').trim().toLowerCase();
+            const draftIdx = draftId
+                ? scene.characters.findIndex((c) => c.id === draftId)
+                : draftName ? scene.characters.findIndex((c) => String(c.name || '').trim().toLowerCase() === draftName) : -1;
+            if (draftIdx >= 0) eventSource.emit(eventTypes.GROUP_MEMBER_DRAFTED, draftIdx);
         }
         // the AI must see this turn's instructions (don't hold the reply up for long)
         await syncPrompt();
@@ -978,6 +992,10 @@ const onKeyCapture = (e) => {
     if (h && e.key === 'Escape' && s.enabled !== false && s.escStops !== false) h.userPause('Esc');
 };
 window.addEventListener('keydown', onKeyCapture, true);
+const flushOnHide = () => { if (saveDirty) { clearTimeout(saveTimer); void persist(); } };
+const onVisChange = () => { if (document.hidden) flushOnHide(); };
+document.addEventListener('visibilitychange', onVisChange);
+window.addEventListener('pagehide', flushOnHide);
 
 let renderTimer = null;
 const observer = new MutationObserver(() => {
@@ -993,6 +1011,8 @@ marinara.log.info('Handy Adaptive loaded (SillyTavern compatibility layer)');
 marinara.onCleanup(async () => {
     if (window.fetch === hookedFetch) window.fetch = nativeFetch;
     window.removeEventListener('keydown', onKeyCapture, true);
+    document.removeEventListener('visibilitychange', onVisChange);
+    window.removeEventListener('pagehide', flushOnHide);
     navigation++; observer.disconnect(); clearTimeout(syncTimer); clearTimeout(renderTimer);
     try { await window.handyAdaptive?.stop?.('extension disabled'); } catch { /* best effort */ }
     clearTimeout(saveTimer); await persist();

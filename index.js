@@ -6,7 +6,7 @@
 // which is learned from live feedback. A simpler HAMP pattern mode remains as
 // a fallback (<handy pattern="wave" .../>).
 
-import { synthesize, resolveAct, targetFor, posAt, exploration, reinforce, REWARD, STARTER_LIBRARY } from './synth.js';
+import { synthesize, resolveAct, targetFor, posAt, exploration, reinforce, phaseBand, creditWeight, REWARD, STARTER_LIBRARY } from './synth.js';
 import { TRAITS, seedStyle, effect as styleEffect, describe as describeStyle, EMPTY_LEARNED, textHash, aiPrompt, parseAi } from './charstyle.js';
 
 const MODULE = 'handy_adaptive';
@@ -76,6 +76,8 @@ const EMPTY_PROFILE = () => ({
     acts: {},       // act -> { rateMul, ampMul, centerShift, variation, score, n, loves, keptSec }
     motifs: {},     // motif id -> score
     trans: {},      // "motifA>motifB" -> score (which phrases you like following which)
+    phaseMotifs: {},// "low|mid|high:motifId" -> score (context-aware motif taste by session phase)
+    actTrans: {},   // "actA>actB" -> score (learned act-to-act progressions)
     exploreBias: 1, // "try new things": 0 = only what you've liked, 2 = experiment a lot
     favorites: [], log: [], sessions: 0,
     motifStats: {}, // motif id -> { love, nope }
@@ -319,7 +321,8 @@ const actEngine = {
     running: false,
     starting: 0,      // starts in progress (device not moving yet, but about to be)
     mode: 'hdsp',     // transport actually in use on the device
-    intent: { act: null, intensity: 0.5, variation: null, depth: 0, blend: {}, speedMul: 1, ampMul: 1, depthOff: 0, varOff: 0 },
+    intent: { act: null, intensity: 0.5, variation: null, depth: 0, blend: {}, speedMul: 1, ampMul: 1, depthOff: 0, varOff: 0, preferMotif: null },
+    prevAct: null, actSwitchedAt: 0,
     buf: [],          // HDSP plan: [{at (epoch ms), pos}]. buf[0] is the point the device is heading to (or resting at).
     used: [],         // [{from, to, act, motif}] epoch ms
     seg: null,        // the move the device is executing: {p0, t0, p1, t1} (times as they happen on the device)
@@ -340,9 +343,12 @@ const actEngine = {
             if (act !== this.intent.act) {
                 this.recordKept();
                 absorb(0.1);   // keep a little of how you steered the previous act
-                Object.assign(this.intent, { speedMul: 1, ampMul: 1, depthOff: 0, varOff: 0, blend: {}, depth: 0, variation: null });
+                if (this.intent.act) { this.prevAct = this.intent.act; this.actSwitchedAt = Date.now(); }
+                Object.assign(this.intent, { speedMul: 1, ampMul: 1, depthOff: 0, varOff: 0, blend: {}, depth: 0, variation: null, preferMotif: null });
                 this.intent.act = act;
                 this.lastMotif = null;
+            } else if (!cmd.preset?.preferMotif) {
+                this.intent.preferMotif = null;
             }
             if (cmd.preset) Object.assign(this.intent, structuredClone(cmd.preset), { act });
             const iv = unit01(cmd.intensity), vv = unit01(cmd.variation), dv = signed1(cmd.depth);
@@ -368,7 +374,8 @@ const actEngine = {
     limits() { const [floor, ceil] = strokeRange(); return { floor, ceil, maxVel: capBody(), minMs: S().transport === 'hdsp' ? Math.round(clamp(api.rtt <= 260 ? 0.45 * api.rtt : 117 + (api.rtt - 260), 80, 320)) : 60 }; },
     gen_(startAt, startPos, ms, prevMotif = this.lastMotif) {
         const cast = chars.cast();   // one character's style, or two taking turns / moving as one
-        const r = synthesize({ lib: LIB(), intent: { ...this.intent, ...cast.intent, ornaments: S().ornaments ? 1 : 0, turn: this.turn | 0 }, prefs: S().profile, limits: this.limits(), durationMs: ms, startPos, prevMotif });
+        const phase = phaseBand(this.intent.intensity, arousal.level, !!this.intent.climax);
+        const r = synthesize({ lib: LIB(), intent: { ...this.intent, ...cast.intent, arousal: arousal.level, phase, ornaments: S().ornaments ? 1 : 0, turn: this.turn | 0 }, prefs: S().profile, limits: this.limits(), durationMs: ms, startPos, prevMotif });
         this.lastMotif = r.lastMotif; this.turn = r.turn | 0;
         return { actions: r.actions.map((a) => ({ at: a.at + startAt, pos: a.pos })), used: r.used.map((u) => ({ ...u, who: u.who != null ? cast.keys[u.who] : null, from: u.from + startAt, to: u.to + startAt })) };
     },
@@ -717,7 +724,16 @@ const PATTERNS = {
 function patternAsAct(pattern, params = {}) {
     const p = { ...hamp.params, ...params }, act = actEngine.intent.act || Object.keys(LIB().acts)[0];
     const mid = (clamp(+p.min || 0, 0, 100) + clamp(+p.max || 100, 0, 100)) / 2;
-    return { act: pattern === 'tease' ? (resolveAct(LIB(), 'teasing') || act) : act, intensity: clamp((+p.speed || 30) / 100, 0.05, 1), depth: clamp((mid - 50) / 25, -1, 1) };
+    const baseDepth = clamp((mid - 50) / 25, -1, 1);
+    const out = { act: pattern === 'tease' ? (resolveAct(LIB(), 'teasing') || act) : act, intensity: clamp((+p.speed || 30) / 100, 0.05, 1), depth: baseDepth };
+    if (pattern === 'steady') out.variation = 0.15;
+    else if (pattern === 'wave') out.variation = 0.65;
+    else if (pattern === 'pulse') out.variation = 0.55;
+    else if (pattern === 'build') { out.variation = 0.45; out.intensity = clamp(out.intensity * 1.1, 0.1, 1); }
+    else if (pattern === 'edge') { out.variation = 0.7; out.intensity = clamp(out.intensity * 1.15, 0.15, 1); }
+    else if (pattern === 'tease') { out.variation = 0.6; out.depth = clamp(Math.max(baseDepth, 0.55), -1, 1); }
+    else if (pattern === 'deep') { out.variation = 0.25; out.depth = clamp(Math.min(baseDepth, -0.7), -1, 1); }
+    return out;
 }
 const hamp = {
     running: false, starting: 0, pattern: 'steady', params: { speed: 30, min: 10, max: 90, period: 12, depth: 15 },
@@ -1115,8 +1131,11 @@ const chars = {
         const mover = key !== this.activeKey() ? this.current() : null;   // someone else's tag is driving the device right now
         const acts = Object.entries(r.acts).filter(([, a]) => a.n > 0).sort((a, b) => (b[1].score + 0.1 * b[1].n) - (a[1].score + 0.1 * a[1].n));
         const fav = acts.filter(([, a]) => a.score > 0.5).slice(0, 3).map(([k]) => k);
+        const cold = acts.filter(([, a]) => a.score < -0.5).slice(-2).map(([k]) => k);
         const hist = [r.minutes ? `${r.minutes} min together` : '', r.edges ? `brought them to the edge ${r.edges}×` : '', r.finishes ? `made them finish ${r.finishes}×` : '',
-            fav.length ? `the user loves it when ${r.name} does ${fav.join(', ')}` : '', r.intensity != null && acts.length ? `usually goes at intensity ~${r.intensity.toFixed(1)}` : ''].filter(Boolean);
+            fav.length ? `the user loves it when ${r.name} does ${fav.join(', ')}` : '',
+            cold.length ? `less into ${r.name} doing ${cold.join(', ')}` : '',
+            r.intensity != null && acts.length ? `usually goes at intensity ~${r.intensity.toFixed(1)}` : ''].filter(Boolean);
         return `CHARACTER STYLE: ${r.name} moves the device their own way: ${describeStyle(r.traits, r.learned)}. The device already plays it in that style; choose acts and intensity the way ${r.name} would${hist.length ? `. History with the user: ${hist.join('; ')}` : ''}.${this.memory(r)}${mover ? ` Right now ${mover.name} is the one moving the device; a tag from ${r.name} hands it over to ${r.name}'s style.` : this.duetText()}`;
     },
     memory(r) {
@@ -1159,26 +1178,39 @@ function absorb(alpha) {
     i.depthOff *= 1 - alpha; i.varOff *= 1 - alpha;
 }
 // Rate the phrases that were playing, and the phrase-to-phrase transitions
-// into them, so the engine learns both what you like and what to chain.
+// into them, using reaction-delay-aware time weighting so feedback lands on the
+// intended phrase without unfairly splashing adjacent motifs or ornaments.
 function creditMotifs(reward, windowMs = 8000, alpha = 0.3) {
     const pr = S().profile, now = Date.now(), all = chars.actives();
+    const band = phaseBand(actEngine.intent.intensity, arousal.level, !!actEngine.intent.climax);
     const seq = actEngine.used.filter((u) => u.motif && u.from < now).sort((a, b) => a.from - b.from);
     const before = (i) => { for (let k = i - 1; k >= 0; k--) if (!seq[k].orn) return seq[k].motif; return null; };   // a detail touch is not a link in the chain
+    const activeOrn = reward < 0 ? [...seq].reverse().find((u) => u.orn && u.to >= now - 2500) : null;
     for (let i = 0; i < seq.length; i++) {
         const u = seq[i];
-        if (u.to <= now - windowMs) continue;
+        const w = creditWeight(u, now, windowMs);
+        if (!w) continue;
+        // If rejecting an active ornament, do not penalize the finished main phrase that preceded it.
+        if (activeOrn && !u.orn && u.to <= activeOrn.from) continue;
         // a phrase you already rated and that has since been replaced keeps that verdict
         if (u.rated && u.to <= now && Math.sign(u.rated) !== Math.sign(reward)) continue;
-        reinforce(pr.motifs, u.motif, reward, alpha);
+        const a = alpha * w;
+        reinforce(pr.motifs, u.motif, reward, a);
+        reinforce(pr.phaseMotifs, `${band}:${u.motif}`, reward, a);
         // and the favourites of whoever was doing it: in a duet, the one whose turn it was
-        for (const r of (u.who ? [chars.get(u.who)].filter(Boolean) : all)) reinforce(r.motifs, u.motif, reward, alpha);
+        for (const r of (u.who ? [chars.get(u.who)].filter(Boolean) : all)) reinforce(r.motifs, u.motif, reward, a);
         const pv = u.orn ? null : before(i);
-        if (pv) reinforce(pr.trans, `${pv}>${u.motif}`, reward, alpha);
-        if (!u.rated || Math.sign(u.rated) !== Math.sign(reward)) countRating(u.motif, reward);
-        u.rated = reward;
+        if (pv) reinforce(pr.trans, `${pv}>${u.motif}`, reward, a);
+        if (w >= 0.5 && (!u.rated || Math.sign(u.rated) !== Math.sign(reward))) countRating(u.motif, reward);
+        if (w >= 0.5 || !u.rated) u.rated = reward;
     }
     pruneTrans();
     for (const r of all) { const k = Object.keys(r.motifs); if (k.length > 400) k.sort((x, y) => Math.abs(r.motifs[x]) - Math.abs(r.motifs[y])).slice(0, k.length - 300).forEach((x) => delete r.motifs[x]); }
+}
+function creditActTrans(reward, alpha = 0.25) {
+    const prev = actEngine.prevAct, cur = actEngine.intent.act;
+    if (!prev || !cur || prev === cur || Date.now() - actEngine.actSwitchedAt > 90000) return;
+    reinforce(S().profile.actTrans, `${prev}>${cur}`, reward, alpha);
 }
 // A phrase you have turned down three times, more than twice as often as you liked it, is retired
 // for good (Reset under Learned taste brings it back). Up to then, "Not this" only makes it rarer.
@@ -1187,7 +1219,8 @@ function countRating(id, reward) {
     if (reward >= 1) st.love++; else if (reward < 0) st.nope++;
     if (st.nope >= 3 && st.nope > 2 * st.love) pr.banned[id] = true;
 }
-// Phrases that finished with no reaction count as a weak "fine" signal.
+// Phrases that finished with no reaction count as a weak "fine" signal,
+// without ever lifting an explicitly rejected motif back above zero.
 function settlePhrases() {
     const pr = S().profile, now = Date.now();
     const seq = actEngine.used.filter((u) => u.motif).sort((a, b) => a.from - b.from);
@@ -1196,14 +1229,17 @@ function settlePhrases() {
         if (u.settled || u.to > now - 2000) continue;
         u.settled = true;
         if (u.rated) continue;
-        reinforce(pr.motifs, u.motif, REWARD.neutral, 0.05);
+        reinforce(pr.motifs, u.motif, REWARD.neutral, 0.05, { preserveNegative: true });
         let pv = null; if (!u.orn) for (let k = i - 1; k >= 0 && !pv; k--) if (!seq[k].orn) pv = seq[k].motif;
-        if (pv) reinforce(pr.trans, `${pv}>${u.motif}`, REWARD.neutral, 0.05);
+        if (pv) reinforce(pr.trans, `${pv}>${u.motif}`, REWARD.neutral, 0.05, { preserveNegative: true });
     }
 }
 function pruneTrans() {
-    const t = S().profile.trans, keys = Object.keys(t);
-    if (keys.length > 3000) keys.sort((a, b) => Math.abs(t[a]) - Math.abs(t[b])).slice(0, keys.length - 2500).forEach((k) => delete t[k]);
+    const pr = S().profile;
+    for (const [map, hi, lo] of [[pr.trans, 3000, 2500], [pr.phaseMotifs, 2000, 1600], [pr.actTrans, 200, 150]]) {
+        const keys = Object.keys(map || {});
+        if (keys.length > hi) keys.sort((a, b) => Math.abs(map[a]) - Math.abs(map[b])).slice(0, keys.length - lo).forEach((k) => delete map[k]);
+    }
 }
 let lastImplicit = Date.now();
 function implicitLearn() {
@@ -2706,7 +2742,7 @@ function closeSignal(fromText = false) {
     arousal.close();
     // What brought you to the edge is, by definition, working: a modest positive for the phrases that did it.
     if (actEngine.running) {
-        creditMotifs(0.6, 10000, 0.2); const a = actPrefs(actEngine.intent.act); a.edges = (a.edges || 0) + 1;
+        creditMotifs(0.6, 10000, 0.2); creditActTrans(0.6, 0.2); creditSignature('edges'); const a = actPrefs(actEngine.intent.act); a.edges = (a.edges || 0) + 1;
         const r = chars.current(); if (r) { r.edges++; chars.sess(r).edges++; chars.act(r, actEngine.intent.act).score += 0.6; }
         save();
     }
@@ -2733,7 +2769,7 @@ function finishSignal(fromText = false) {
     if (game.lastYes && Date.now() - game.lastYes < 90000) { S().profile.daddyReward = true; game.lastYes = 0; }   // came for her right after saying yes
     if (game.active) game.end(PERMISSION.has(game.mode) || (game.story && !story.final()) ? 'slipped' : 'finished');   // came before she allowed it: she'll have something to say
     if (actEngine.running) {
-        creditMotifs(1, 20000, 0.3); const a = actPrefs(actEngine.intent.act); a.finishes = (a.finishes || 0) + 1;
+        creditMotifs(1, 20000, 0.3); creditActTrans(1, 0.3); creditSignature('finishes'); const a = actPrefs(actEngine.intent.act); a.finishes = (a.finishes || 0) + 1;
         const r = chars.current();
         if (r) {
             r.finishes++; chars.act(r, actEngine.intent.act).score += 1;
@@ -2782,8 +2818,8 @@ function feedback(kind) {
         if (f.act) { f.act(i); absorb(0.15); }
         if (kind === 'love' || kind === 'nope') focus.credit(kind === 'love' ? 'loves' : 'nopes');
         if (kind === 'love') play.love();
-        if (kind === 'love') { absorb(0.5); creditMotifs(REWARD.love); a.score = a.score * 0.9 + 1.5; a.loves++; }
-        if (kind === 'nope') { creditMotifs(REWARD.nope); a.score = a.score * 0.9 - 1.5; actEngine.recordKept(); }
+        if (kind === 'love') { absorb(0.5); creditMotifs(REWARD.love); creditActTrans(REWARD.love, 0.25); creditSignature('loves'); a.score = a.score * 0.9 + 1.5; a.loves++; }
+        if (kind === 'nope') { creditMotifs(REWARD.nope); creditActTrans(REWARD.nope, 0.25); a.score = a.score * 0.9 - 1.5; actEngine.recordKept(); }
         const r = chars.current();
         if (r && (kind === 'love' || kind === 'nope')) {
             const ca = chars.act(r, i.act); ca.score = ca.score * 0.9 + (kind === 'love' ? 1 : -1);
@@ -2802,6 +2838,17 @@ function feedback(kind) {
     if (S().autoReplyOnFeedback && (kind === 'love' || kind === 'nope')) debouncedReply();
 }
 
+function activeMotifNow() {
+    const now = Date.now();
+    const cur = [...actEngine.used].reverse().find((u) => u.motif && !u.orn && u.from <= now && u.to >= now - 3000);
+    return cur?.motif || actEngine.lastMotif || null;
+}
+function creditSignature(field) {
+    const mv = chars.lastMove;
+    if (!mv || mv.act !== actEngine.intent.act || Date.now() - mv.t > 600000) return;
+    const f = S().profile.favorites.find((x) => x.name === mv.name && (x.owner ?? null) === (mv.owner ?? null));
+    if (f) { f.stats ??= { uses: 0, loves: 0, edges: 0, finishes: 0 }; f.stats[field] = (f.stats[field] || 0) + 1; }
+}
 function saveFavorite() {
     const label = actEngine.running ? actEngine.intent.act : hamp.pattern;
     const name = prompt('Name this favorite:', label); if (!name) return;
@@ -2810,8 +2857,9 @@ function saveFavorite() {
     const owner = actEngine.running ? chars.activeKey() : null;
     pr.favorites = pr.favorites.filter((f) => !(f.name === name && (f.owner ?? null) === owner));
     if (actEngine.running) {
-        const i = actEngine.intent;
-        pr.favorites.push({ name, kind: 'act', ...(owner ? { owner } : {}), intent: structuredClone({ act: i.act, intensity: i.intensity, variation: i.variation, depth: i.depth, blend: i.blend, speedMul: i.speedMul, ampMul: i.ampMul, depthOff: i.depthOff, varOff: i.varOff }) });
+        const i = actEngine.intent, motif = activeMotifNow();
+        pr.favorites.push({ name, kind: 'act', ...(owner ? { owner } : {}), ...(motif ? { motif } : {}), stats: { uses: 0, loves: 0, edges: 0, finishes: 0 },
+            intent: structuredClone({ act: i.act, intensity: i.intensity, variation: i.variation, depth: i.depth, blend: i.blend, speedMul: i.speedMul, ampMul: i.ampMul, depthOff: i.depthOff, varOff: i.varOff }) });
         feedback('love');
     } else pr.favorites.push({ name, kind: 'pattern', pattern: hamp.pattern, params: { ...hamp.params } });
     logEvent('favorite:' + name); save(); ui.refresh(); updatePrompt(); toast(`Saved “${name}”`, 'success');
@@ -2820,9 +2868,10 @@ function saveFavorite() {
 function saveSignature(raw) {
     const name = String(raw === true ? '' : raw).replace(/["<>]/g, '').trim().slice(0, 40);
     if (!name || !actEngine.running) return;
-    const pr = S().profile, owner = chars.activeKey(), i = actEngine.intent, r = chars.current();
+    const pr = S().profile, owner = chars.activeKey(), i = actEngine.intent, r = chars.current(), motif = activeMotifNow();
     pr.favorites = pr.favorites.filter((f) => !(f.name.toLowerCase() === name.toLowerCase() && (f.owner ?? null) === owner));
-    pr.favorites.push({ name, kind: 'act', by: 'ai', ...(owner ? { owner } : {}), intent: structuredClone({ act: i.act, intensity: i.intensity, variation: i.variation, depth: i.depth, blend: i.blend, speedMul: i.speedMul, ampMul: i.ampMul, depthOff: i.depthOff, varOff: i.varOff }) });
+    pr.favorites.push({ name, kind: 'act', by: 'ai', ...(owner ? { owner } : {}), ...(motif ? { motif } : {}), stats: { uses: 0, loves: 0, edges: 0, finishes: 0 },
+        intent: structuredClone({ act: i.act, intensity: i.intensity, variation: i.variation, depth: i.depth, blend: i.blend, speedMul: i.speedMul, ampMul: i.ampMul, depthOff: i.depthOff, varOff: i.varOff }) });
     // the AI can keep eight per character; the oldest of its own goes first (yours are never dropped)
     const mine = pr.favorites.filter((f) => f.by === 'ai' && (f.owner ?? null) === owner);
     if (mine.length > 8) pr.favorites.splice(pr.favorites.indexOf(mine[0]), 1);
@@ -2836,8 +2885,12 @@ function findFavorite(name) {
     return all.find((f) => f.owner && f.owner === key) || all.find((f) => !f.owner) || all[0] || null;
 }
 async function playFavorite(f) {
-    if (f.kind === 'act') { if (f.owner) chars.lastMove = { name: f.name, act: f.intent.act, t: Date.now() }; await actEngine.apply({ act: f.intent.act, preset: f.intent }); }
-    else await hamp.play(f.pattern, { ...f.params });
+    f.stats ??= { uses: 0, loves: 0, edges: 0, finishes: 0 };
+    f.stats.uses = (f.stats.uses || 0) + 1;
+    if (f.kind === 'act') {
+        chars.lastMove = { name: f.name, act: f.intent.act, owner: f.owner || null, t: Date.now() };
+        await actEngine.apply({ act: f.intent.act, preset: { ...f.intent, preferMotif: f.motif || null } });
+    } else await hamp.play(f.pattern, { ...f.params });
 }
 
 let replyTimer = null;
@@ -3125,7 +3178,28 @@ function profileText() {
     L.push(`- If the user says they are close, you are edging them: in character, pull back (lower intensity or stop), hold them right there, or push them over (raise it), and send the matching tag.`);
     L.push(`Available acts${lib.starter ? ' (starter defaults — not yet trained)' : ` (learned from ${lib.sources} scripted videos)`}:`);
     L.push(Object.keys(lib.acts).join(', '));
-    for (const k of new Set([actEngine.intent.act, ...pr.log.slice(-3).map(e => e.act)])) if (lib.acts[k]) L.push(actLine(k, lib.acts[k]));
+    const actRank = Object.entries(pr.acts || {}).filter(([k, a]) => lib.acts[k] && (a.n > 0 || a.edges || a.finishes))
+        .map(([k, a]) => ({ k, a, rank: (a.score || 0) + 1.5 * (a.edges || 0) + 3 * (a.finishes || 0) }))
+        .sort((x, y) => y.rank - x.rank);
+    const focusActs = [...new Set([actEngine.intent.act, ...actRank.slice(0, 2).map((x) => x.k), ...pr.log.slice(-3).map((e) => e.act)])].filter((k) => lib.acts[k]).slice(0, 5);
+    for (const k of focusActs) L.push(actLine(k, lib.acts[k]));
+    const pred = [];
+    const topActs = actRank.filter((x) => x.rank > 0.5).slice(0, 3).map((x) => x.k);
+    const lowActs = actRank.filter((x) => (x.a.score || 0) < -0.5).slice(-2).map((x) => x.k);
+    if (topActs.length) pred.push(`top acts: ${topActs.join(', ')}`);
+    if (lowActs.length) pred.push(`usually skips: ${lowActs.join(', ')}`);
+    const flows = Object.entries(pr.actTrans || {}).filter(([, v]) => v > 0.25).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k.replace('>', ' → '));
+    if (flows.length) pred.push(`favorite progressions: ${flows.join(', ')}`);
+    if (actEngine.running && actEngine.intent.act) {
+        const curA = pr.acts?.[actEngine.intent.act], onFor = Math.round((Date.now() - actEngine.keptSince) / 1000);
+        if (curA?.keptSec && onFor >= curA.keptSec * 0.9 && !climax.active) pred.push(`on ${actEngine.intent.act} for ${onFor}s (usually enjoys a shift around ~${Math.round(curA.keptSec)}s)`);
+    }
+    const ratedPat = Object.entries(pr.patterns || {}).filter(([, v]) => v.n >= 2 && Math.abs(v.score) >= 1).sort((a, b) => b[1].score - a[1].score);
+    if (ratedPat.length && (hamp.running || !actEngine.running)) {
+        const bestP = ratedPat.filter(([, v]) => v.score > 0).slice(0, 2).map(([k]) => k);
+        if (bestP.length) pred.push(`preferred HAMP patterns: ${bestP.join(', ')}`);
+    }
+    if (pred.length) L.push(`PREDICTIVE TASTE: ${pred.join('; ')}.`);
     const loves = pr.log.filter((e) => e.kind === 'love' && e.act).slice(-6);
     const vt = videos.text();
     if (vt) L.push(vt);
@@ -3133,9 +3207,14 @@ function profileText() {
     if (it) L.push(it);
     if (loves.length) L.push(`Recently loved: ${loves.map((e) => `${e.act} @ intensity ${e.intensity}`).join(', ')}.`);
     const ck = chars.promptKey(), cr = ck ? chars.get(ck) : null;
+    const fmtFav = (f) => {
+        const st = f.stats;
+        const bits = st ? [st.finishes ? `${st.finishes} finish${st.finishes > 1 ? 'es' : ''}` : '', st.edges ? `${st.edges} edge${st.edges > 1 ? 's' : ''}` : '', st.loves ? `${st.loves} ❤` : ''].filter(Boolean) : [];
+        return `"${f.name}"${bits.length ? ` (${bits.join(', ')})` : ''}`;
+    };
     const general = pr.favorites.filter((f) => !f.owner), sig = ck ? pr.favorites.filter((f) => f.owner === ck) : [];
-    if (general.length) L.push(`Saved favorites (play with <handy favorite="NAME"/>): ${general.map((f) => `"${f.name}"`).join(', ')}.`);
-    if (cr) L.push(`${cr.name}'s signature moves${sig.length ? ` (play with <handy favorite="NAME"/>; the user knows them by name, so call back to them): ${sig.map((f) => `"${f.name}"`).join(', ')}` : ': none yet'}. When the user clearly loves what is playing, ${cr.name} may name it as a new signature move with <handy save="A SHORT NAME"/> (rarely; at most a handful).`);
+    if (general.length) L.push(`Saved favorites (play with <handy favorite="NAME"/>): ${general.map(fmtFav).join(', ')}.`);
+    if (cr) L.push(`${cr.name}'s signature moves${sig.length ? ` (play with <handy favorite="NAME"/>; the user knows them by name, so call back to them): ${sig.map(fmtFav).join(', ')}` : ': none yet'}. When the user clearly loves what is playing, ${cr.name} may name it as a new signature move with <handy save="A SHORT NAME"/> (rarely; at most a handful).`);
     const cs = S().charStyles ? chars.text() : '';
     if (cs) L.push(cs);
     const ar = arousal.text();
@@ -3775,5 +3854,5 @@ jQuery(() => {
     });
     S().profile.sessions++; save(); updatePrompt();
     setInterval(() => { arousal.tick(); focus.tick(1); game.tick(1); }, 1000);
-    window.handyAdaptive = { actEngine, hamp, calib, chars, climax, arousal, game, focus, play, secrets, videos, cleanQuery, images, cast, triggers, confess, ladder, story, voice, hr, setups, proseCues, feedback, stop: stopAll, userPause, resumeMotion, steer, stopGeneration: () => stopGeneration, refreshPrompt: updatePrompt, active: anyActive, run: (a) => enqueue(() => runCommand(a)), api, api3, profile: () => S().profile, library: LIB };
+    window.handyAdaptive = { actEngine, hamp, calib, chars, climax, arousal, game, focus, play, secrets, videos, cleanQuery, images, cast, triggers, confess, ladder, story, voice, hr, setups, proseCues, feedback, stop: stopAll, userPause, resumeMotion, steer, stopGeneration: () => stopGeneration, refreshPrompt: updatePrompt, refreshUi: () => ui.refresh(), active: anyActive, run: (a) => enqueue(() => runCommand(a)), api, api3, profile: () => S().profile, library: LIB };
 });

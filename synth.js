@@ -82,9 +82,36 @@ export function targetFor(lib, actName, intent, prefs, tMs = 0, drift = null) {
  * from "loved once", instead of everything that's played often looking great.
  */
 export const REWARD = { love: 1, nope: -1, neutral: 0.15 };
-export function reinforce(map, key, reward, alpha = 0.3) {
+export function reinforce(map, key, reward, alpha = 0.3, opts = null) {
     const s = map[key];
-    map[key] = s === undefined ? reward * 0.6 : s + alpha * (reward - s);
+    let next = s === undefined ? reward * 0.6 : s + alpha * (reward - s);
+    // Passive neutral playback must never erase an explicit negative verdict.
+    if (opts?.preserveNegative && s !== undefined && s < 0 && reward > 0) next = Math.min(next, -0.05);
+    map[key] = next;
+}
+
+/** Bucket current intensity + arousal into a session phase for context-aware pattern memory. */
+export function phaseBand(intensity = 0.5, arousalLevel = null, climax = false) {
+    const i = clamp(fin(intensity, 0.5), 0, 1);
+    const a = arousalLevel == null ? null : clamp(fin(arousalLevel, 0), 0, 1);
+    if (climax || i >= 0.72 || (a !== null && a >= 0.75)) return 'high';
+    if (i < 0.4 && (a === null || a < 0.45)) return 'low';
+    return 'mid';
+}
+
+/**
+ * Reaction-delay-aware credit weight in [0, 1] for a played phrase spanning [u.from, u.to].
+ * Peaks around `now - reactionMs` (typical human reaction lag) and decays smoothly for older phrases
+ * so clicking "Not this" on a new phrase does not unfairly penalize the favorite before it.
+ */
+export function creditWeight(u, now, windowMs = 8000, reactionMs = 1500) {
+    if (!u || u.from >= now || u.to <= now - windowMs) return 0;
+    const tPeak = now - Math.min(reactionMs, windowMs * 0.35);
+    if ((u.from <= tPeak && u.to >= tPeak) || u.to >= now - 1500) return 1;
+    const gap = Math.min(Math.abs(tPeak - u.to), Math.abs(tPeak - u.from));
+    const tau = Math.max(1500, windowMs * 0.35);
+    const w = Math.exp(-gap / tau);
+    return w >= 0.15 ? +w.toFixed(4) : 0;
 }
 
 /**
@@ -92,23 +119,34 @@ export function reinforce(map, key, reward, alpha = 0.3) {
  * With experience: strongly prefers phrases you rated highly AND phrases you've
  * liked coming right after the previous one (learned combinations).
  */
-export function pickMotif(motifs, prefs, act, prev, rate, explore, recent = {}, curious = false, own = null, climax = false) {
+export function pickMotif(motifs, prefs, act, prev, rate, explore, recent = {}, curious = false, own = null, climax = false, opts = null) {
     const finishers = climax ? prefs?.finishers || {} : null;
     const scores = prefs?.motifs || {}, trans = prefs?.trans || {};
+    const phaseScores = opts?.phase ? prefs?.phaseMotifs || null : null;
+    const prefer = opts?.preferMotif || null;
     const beta = curious ? 0.3 : lerp(3.0, 0.8, explore);  // how greedy the choice is
     return pickWeighted(motifs, (m) => {
         const sc = scores[m.id];
         const tk = prev ? trans[`${prev}>${m.id}`] : undefined;
         let value = sc === undefined ? 0.5 * explore : 2 * sc;
+        if (phaseScores) {
+            const ps = phaseScores[`${opts.phase}:${m.id}`];
+            if (ps !== undefined) value += 1.1 * ps;
+        }
         if (prev) {
-            value += tk !== undefined ? 2 * tk
-                // curiosity: an untried pairing of two phrases you like is worth a try
-                : (sc ?? 0) > 0.3 && (scores[prev] ?? 0) > 0.3 ? 0.6 : 0;
+            value += tk !== undefined ? 2.4 * tk
+                // curiosity: actively test untried pairings of two phrases you already like
+                : (sc ?? 0) > 0.25 && (scores[prev] ?? 0) > 0.25 ? 0.9 * Math.max(0.45, explore) : 0;
         }
         // don't wear one phrase out, unless you've liked it repeating
         if (!(tk > 0.4)) value -= 0.5 * (recent[m.id] ?? 0);
         // the character in control has favourite phrases of their own (what you loved when they did it)
         if (own && own[m.id] !== undefined) value += 1.5 * own[m.id];
+        // recalling a character's signature move channels its defining motif and proven successors
+        if (prefer) {
+            if (m.id === prefer) value += 1.8;
+            else if (trans[`${prefer}>${m.id}`] > 0.2) value += 0.8 * trans[`${prefer}>${m.id}`];
+        }
         // pushing you over: what has made you finish before comes first
         if (finishers && finishers[m.id]) value += 1.2 * Math.min(3, finishers[m.id]);
         const fit = Math.exp(-1.5 * Math.abs(Math.log(m.rate / rate)));
@@ -263,13 +301,17 @@ export function synthesize({ lib, intent, prefs, limits, durationMs, startPos = 
         const kept = prefs?.acts?.[act]?.keptSec;
         const phraseMs = who !== null ? rnd(4000, 8000)   // turns short enough to feel the hand-over
             : kept && tg.explore < 0.6 ? clamp(kept * 1000 * rnd(0.6, 1.1), 3000, 30000) : rnd(4000, 12000);
+        const phase = intent.phase || phaseBand(tg.intensity, intent.arousal, !!intent.climax);
+        const preferMotif = intent.preferMotif && act === intent.act ? intent.preferMotif : null;
         const motifs = (tg.prof.motifs || []).filter((m) => validMotif(m) && !prefs?.banned?.[m.id]);   // phrases you firmly rejected never come back
-        const useProcedural = !motifs.length || Math.random() < (0.3 * tg.explore + 0.1 * tg.variation) * (intent.climax ? 0.3 : 1);
+        const procProb = (0.3 * tg.explore + 0.1 * tg.variation) * (intent.climax ? 0.3 : 1) * (preferMotif && !used.length ? 0.25 : 1);
+        const useProcedural = !motifs.length || Math.random() < procProb;
         const phrase = useProcedural
             ? procedural(tg, phraseMs, clamp(pos, 0, 100))
             // now and then, even when dialed in, try a less-proven phrase (that's how new favorites and combos get found)
             : fromMotif(pickMotif(motifs, prefs, act, prev, tg.rate, tg.explore, recent,
-                !intent.climax && Math.random() < Math.max(0.07 * Math.min(1, prefs?.exploreBias ?? 1), 0.5 * tg.explore), it.style?.motifs, !!intent.climax), tg, phraseMs, clamp(pos, 0, 100));
+                !intent.climax && Math.random() < Math.max(0.07 * Math.min(1, prefs?.exploreBias ?? 1), 0.5 * tg.explore),
+                it.style?.motifs, !!intent.climax, { phase, preferMotif }), tg, phraseMs, clamp(pos, 0, 100));
         const i0 = actions.length - 1;
         for (const [dur, p] of phrase.strokes) {
             t += dur;

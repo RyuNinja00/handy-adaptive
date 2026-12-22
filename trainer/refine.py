@@ -105,8 +105,12 @@ class Refiner:
         todo = [w for w in rows if visual.bounds(w) not in result]
         if not todo:
             return result
+        if hasattr(self.t, "resolve_media"):
+            resolved, status = self.t.resolve_media(data, getattr(self, "training_dir", None))
+            if status == "ok" and resolved:
+                video = resolved
         try:
-            available = media and self.extract and visual.media_id(video) == media
+            available = bool(media and self.extract and video and visual.media_id(video) == media)
         except OSError:
             available = False
         if available:

@@ -1344,8 +1344,12 @@ def retry_unknowns(args, sid):
         raise ValueError("Choose a saved video first.")
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    video = data.get("video")
-    if not video or not os.path.isfile(video):
+    video, media_status = resolve_media(data, getattr(args, "training", None))
+    if media_status == "changed":
+        raise ValueError("The saved video changed. Recheck the original pair before retrying.")
+    if media_status == "duplicate":
+        raise ValueError("Multiple matching videos were found in the training folder. Keep only one copy and try again.")
+    if media_status != "ok" or not video:
         raise ValueError("Reconnect the original video folder and try again.")
     windows = data["windows"]
     if getattr(args, "memory", None):
@@ -1929,11 +1933,90 @@ def analysis_files(cache):
             for p in sorted(glob.glob(os.path.join(glob.escape(cache), "*.analysis.json")))}
 
 
-def find_video(a, training_dir):
-    for p in (a.get("video"), os.path.join(training_dir, os.path.basename(a.get("video", "")))):
+def resolve_media(data, folder=None, index=None):
+    """Resolve a saved analysis's video path and verify its identity.
+
+    Returns (path, status) where status is one of:
+    'ok', 'missing', 'inaccessible', 'changed', 'duplicate'.
+    """
+    saved = data.get("video") or ""
+    expected_vid = data.get("visual_id")
+    saw_changed = False
+
+    def _verify(path):
+        nonlocal saw_changed
+        if not expected_vid:
+            return True
+        try:
+            import visual
+            if visual.media_id(path) == expected_vid:
+                return True
+            saw_changed = True
+            return False
+        except OSError:
+            return False
+
+    candidates = []
+    if saved:
+        candidates.append(saved)
+        if folder:
+            base = os.path.join(folder, os.path.basename(saved))
+            if base != saved:
+                candidates.append(base)
+    for p in candidates:
         if p and os.path.isfile(p):
-            return p
-    return None
+            if _verify(p):
+                return p, "ok"
+
+    if folder:
+        if not os.path.isdir(folder):
+            return None, ("changed" if saw_changed else "inaccessible")
+        if index is None:
+            index = {}
+        if "files" not in index:
+            files = index["files"] = {}
+            for parent, _, names in os.walk(folder):
+                if STOP.check():
+                    raise StopRequested()
+                for name in names:
+                    if name.lower().endswith(VIDEO_EXT):
+                        files.setdefault(os.path.normcase(name), []).append(os.path.join(parent, name))
+        key = os.path.normcase(os.path.basename(saved))
+        expected_fp = stored_fingerprint(data)
+        matches = []
+        for video in index["files"].get(key, []):
+            if os.path.islink(video):
+                continue
+            if expected_vid:
+                if _verify(video):
+                    matches.append(video)
+                continue
+            script = find_script(video)
+            if not script or os.path.islink(script):
+                continue
+            try:
+                pts = load_funscript(script)
+                if len(pts) >= 4 and fingerprint(extrema(pts)) == expected_fp:
+                    matches.append(video)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue
+        if len(matches) == 1:
+            return matches[0], "ok"
+        if len(matches) > 1:
+            return None, "duplicate"
+        return None, ("changed" if saw_changed else "missing")
+
+    if saw_changed:
+        return None, "changed"
+    parent = os.path.dirname(saved) if saved else ""
+    if parent and not os.path.isdir(parent):
+        return None, "inaccessible"
+    return None, "missing"
+
+
+def find_video(a, training_dir):
+    path, _ = resolve_media(a, training_dir)
+    return path
 
 
 def act_norms(cache):
@@ -3442,32 +3525,9 @@ def parent_score(pairs):
 
 
 def benchmark_video(data, folder, index):
-    """Keep the old direct lookup. For nested moves verify the matching script as well."""
-    direct = find_video(data, folder)
-    if direct or not folder:
-        return direct
-    if "files" not in index:
-        files = index["files"] = {}
-        for parent, _, names in os.walk(folder):
-            if STOP.check():
-                raise StopRequested()
-            for name in names:
-                if name.lower().endswith(VIDEO_EXT):
-                    files.setdefault(os.path.normcase(name), []).append(os.path.join(parent, name))
-    key = os.path.normcase(os.path.basename(data.get("video", "")))
-    expected = stored_fingerprint(data)
-    matches = []
-    for video in index["files"].get(key, []):
-        script = find_script(video)
-        if not script or os.path.islink(video) or os.path.islink(script):
-            continue
-        try:
-            pts = load_funscript(script)
-            if len(pts) >= 4 and fingerprint(extrema(pts)) == expected:
-                matches.append(video)
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            continue
-    return matches[0] if len(matches) == 1 else None
+    """Resolve a saved video for benchmarking, verifying identity across nested moves."""
+    path, _ = resolve_media(data, folder, index)
+    return path
 
 
 def benchmark(args):

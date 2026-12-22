@@ -8,7 +8,7 @@ Adaptive. Repeat after saving more checks or adding more videos.
 No LM Studio connection is needed for refinement. Keep videos connected
 for missing frames. Reimport your original library to switch back.
 
-Optional adaptive matching in version 0.23.0
+Optional adaptive matching in version 0.23.1
 After saving checks, select Adaptive matching in step 4 and click Build
 adaptive library. Import motion_library.adaptive.json. Suggested checks
 opens a short list of useful intervals. After saving more labels, build
@@ -28,7 +28,7 @@ First installation
 6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
    and select the file you just built. Use Exit on the trainer page when done.
 
-Optional automatic mode for version 0.23.0
+Optional automatic mode for version 0.23.1
 Enable Automatic consensus for unresolved intervals before training.
 Skip step 5 and choose Build consensus library. For existing hybrid training
 you can build immediately, offline. Import motion_library.consensus.json

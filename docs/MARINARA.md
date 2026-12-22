@@ -25,7 +25,7 @@ Full page access means the code runs with the same access as Marinara's own page
 
 ## Step 2. Import the extension
 
-1. Download **`dist/handy-adaptive-marinara.zip`** from this repository. (On GitHub, open the file and click the download button.)
+1. Download [Handy Adaptive for Marinara](https://github.com/RyuNinja00/handy-adaptive/blob/main/dist/handy-adaptive-marinara.zip) from this repository. (On GitHub, open the file and click the download button.)
 2. In Marinara, open **Settings → Addons**. Under **External Extensions**, choose **Import Extension File** and pick the zip.
 3. Open the new **Handy Adaptive** draft. It starts disabled. Check:
    - **Requested access** shows **Full page access**, and
@@ -97,21 +97,23 @@ Otherwise the extension draws them through Marinara's own endpoints: `POST /api/
 
 ### Using Handy with Chroma Likeness
 
-Handy works on its own, with the Chroma browser client, or alongside its Docker worker. Compatibility was checked against [Chroma Likeness](https://github.com/RyuNinja00/chroma-likeness/tree/b3f62a0) client `4.5.1-server.40` and worker `0.13.1`.
+Handy works on its own, with the Chroma browser client, or alongside its Docker worker. Compatibility was checked against [Chroma Likeness](https://github.com/RyuNinja00/chroma-likeness/tree/main) client `4.5.1-server.40` and worker [`0.13.2`](https://github.com/RyuNinja00/chroma-likeness/commit/29a2e6cb548946541e675d8f0399678ef2f841d8).
+
+**Already on Chroma client server.40?** Keep it. Browser-only users need no worker. For Docker, pause jobs, wait for the worker to drain and back up its data. Update the existing worker using [Unraid](https://github.com/RyuNinja00/chroma-likeness/blob/main/server/UNRAID.md#upgrading-picture-controls) or [Compose](https://github.com/RyuNinja00/chroma-likeness/blob/main/server/README.md#install-or-upgrade). Check for worker 0.13.2 in the Chroma panel before resuming.
 
 1. Enable the two extensions in Marinara and reload. In Chroma, choose browser monitoring or enable server monitoring for the chats you want. Run one worker per installation. Check its heartbeat in Chroma. Handy needs no Docker address, volume, or Chroma secrets.
 2. Leave **Let her send pictures** enabled in Handy for cast pictures. Turn it off if you prefer Chroma alone to decide which replies get pictures. This leaves motion controls enabled. Turning Handy pictures off does not forward requests to Chroma.
-3. For local ComfyUI, Handy’s direct connection needs an address reachable from your browser. Chroma’s optional [shared scheduler](https://github.com/RyuNinja00/chroma-likeness/tree/b3f62a0/server#shared-marinara-media-scheduling-and-comfyui) uses Marinara’s connection and workflow. A Docker hostname may only work inside that network. Handy’s direct calls do not enter the worker queue. The two extensions keep their own references, ratings and provider settings.
+3. For local ComfyUI, Handy’s direct connection needs an address reachable from your browser. Chroma’s optional [shared scheduler](https://github.com/RyuNinja00/chroma-likeness/tree/main/server#shared-marinara-media-scheduling-and-comfyui) uses Marinara’s connection and workflow. A Docker hostname may only work inside that network. Handy’s direct calls do not enter the worker queue. The two extensions keep their own references, ratings and provider settings.
 
 **How they coordinate.** Handy confirms a drawing marker on the saved reply before asking a provider. Chroma defers or skips that reply. Handy yields to existing images, locked replies and Chroma jobs. If a different picture arrives while Handy is drawing, Handy keeps its result in the Gallery without replacing the other picture. A failed reservation or generation leaves motion independent. Chroma may reconsider a failed picture under its own policy.
 
-**Limits.** Marinara merges message fields without an atomic lock. Two outstanding requests can still race, particularly when a browser reconnects after the worker has started. Conversation photos can also be separate messages. Closing the browser leaves Docker monitoring active but stops Handy’s browser-side processing. Chroma’s browser writer strips Handy tags. Worker 0.13.1 can include raw tags from chat history in its writer context. Consider that when selecting a writer and monitored chats.
+**Limits.** Marinara merges message fields without an atomic lock. Two outstanding requests can still race, particularly when a browser reconnects after the worker has started. Conversation photos can also be separate messages. Closing the browser leaves Docker monitoring active but stops Handy’s browser-side processing. The browser client and worker 0.13.2 strip Handy controls from writer context. The worker allows 25 seconds from the reply timestamp for an explicit picture request, then checks tagged replies again before rendering and delivery. A picture rendered before a late claim may remain in the Gallery and incur a provider charge.
 
 ## Updating
 
-1. Download the new `dist/handy-adaptive-marinara.zip`.
+1. Back up your saved settings and download the [Marinara ZIP](https://github.com/RyuNinja00/handy-adaptive/blob/main/dist/handy-adaptive-marinara.zip). Use this ZIP directly. The trainer and full SillyTavern archives serve different purposes.
 2. **Settings → Addons → Import Extension File** and pick it. Marinara recognizes the same name and asks to update it.
-3. Any code change disables the extension until you approve the new fingerprint. Choose **Review and Run** again.
+3. Any code change disables the extension until you approve the new fingerprint. Choose **Review and Run** again and reload all open Marinara tabs. Confirm that only one Handy Adaptive copy is enabled.
 
 Settings, calibration, setups, character styles and learned taste carry over. Version 0.15 disables the old global instruction book and creates a scoped book for each chat.
 

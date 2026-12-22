@@ -1,17 +1,40 @@
 # Handy Adaptive handoff
 
-**21 December 2026 · v0.23.0 · Windows trainer and extensions**
+**22 December 2026 · v0.23.1 · Windows trainer and extensions**
+
+## Current downloads
+
+| Installation | Package and next step |
+| --- | --- |
+| Marinara | [Handy Adaptive ZIP](../dist/handy-adaptive-marinara.zip) · [Install](MARINARA.md#step-2-import-the-extension) or [update in place](MARINARA.md#updating). Approve the fingerprint and reload all tabs. |
+| SillyTavern | [Extension and full trainer](../dist/handy-adaptive-v0.23.1.zip) · [Install the extension](../README.md#install-sillytavern). |
+| Windows trainer | [Trainer ZIP](../dist/handy-adaptive-trainer.zip) · [Keep your existing training data](#start-here). |
+| Optional trainer on Unraid | [Trainer installation](DOCKER.md) · This container is independent of Chroma’s photo worker. |
+
+### What reached main
+
+The [predictive update](https://github.com/RyuNinja00/handy-adaptive/commit/733a351) and [V2 changes](https://github.com/RyuNinja00/handy-adaptive/commit/3217b29) are already included. The [integration fixes](https://github.com/RyuNinja00/handy-adaptive/commit/1675a85) cover chat isolation, profile imports, pacing, cleanup and the image bridge. Do not reapply the patches. Under **Learned taste**, open **Taste, Character & Signature Inspector** to review preferences. **Predictive pacing** is off by default. [Behavior and rollback](BEHAVIOR.md#v2-integration-checks)
+
+[PR #41](https://github.com/RyuNinja00/handy-adaptive/pull/41) brought the picture coordination changes to [main](https://github.com/RyuNinja00/handy-adaptive/commit/30109e65554a2ede1ada70a5137251f411c11db4). Several 0.23.0 builds existed. Version 0.23.1 gives these downloads distinct version labels and current guides. The runtime logic matches #41. No retraining or data migration is needed.
+
+### Chroma Likeness
+
+Handy works independently. With [Chroma client server.40 and worker 0.13.2](https://github.com/RyuNinja00/chroma-likeness/blob/main/HANDOFF.md#handy-adaptive-compatibility-in-worker-0132), keep the approved Chroma client and upgrade an older worker in place. The [setup guide](MARINARA.md#using-handy-with-chroma-likeness) covers browser and Docker modes. The worker reads picture status from the saved reply. Handy requires an open browser for its own actions. No direct connection between the extensions is needed.
+
+If a picture is missing or appears twice, check the Handy panel, Chroma Activity log and Gallery before retrying. Capture the installed versions, chat mode and order of events without sharing prompts or secrets. The two services can still overlap during a reconnect. [Run the combined tests](BEHAVIOR.md#marinara-coexistence-with-chroma-likeness) with both repositories checked out side by side.
+
+## Trainer objective
 
 The objective is to reduce the number of intervals the owner needs to review while preserving the full adult use case, custom labels, user control and playback behavior. The next milestone is a measured improvement on unseen source videos. More exported motion alone cannot establish that.
 
 ## Start here
 
 - [Download the Windows trainer](../dist/handy-adaptive-trainer.zip) while signed in. Close the old launcher, back up the installation and copy the extracted **Handy Trainer** contents into the existing folder alongside **Start Trainer.bat**. Keep `handy_cache`, `.hybrid`, profiles, labels and prior libraries. A second nested installation can look like lost training.
-- Open **Start Trainer.bat** on the Windows PC and confirm 0.23.0. Keep the launcher open. Local folders, mapped drives and UNC paths are supported. Use **Check folder** before running a batch. Reconnect the share in Explorer if needed.
+- Open **Start Trainer.bat** on the Windows PC and confirm 0.23.1. Keep the launcher open. Local folders, mapped drives and UNC paths are supported. Use **Check folder** before running a batch. Reconnect the share in Explorer if needed.
 - **Existing training** — Go straight to step 4. Save any review edits, select **Adaptive matching** and click **Build adaptive library**. This experiment is off by default. It uses the installed local classifier. LM Studio can be off. Keep original media accessible for missing features. A populated cache avoids repeated work. If only one video has checks, short gaps can still qualify. General visual corrections need evidence from more videos.
 - **New pairs** — Run a vision model in LM Studio. Check Developer → Status → Running and the local OpenAI-compatible API on port 1234. The internal llama.cpp port can give a misleading 401. Check `/v1/models` at the server's displayed address. Use the session key prompt if required. Choose the parent folder, start training and use the same settings to resume. Four frames, 3-second windows, CPU classifier, mirror evaluation on and the fast visual shortcut off are the comparison baseline. Qwen3 VL 8B has been used locally. Current hardware is a 12 GB RTX 4070 Ti with 32 GB RAM. Keep GPU room for the vision model.
 - **Review efficiently** — Use **Suggested checks** after an adaptive build or **Quick review** within a video. Watch before confirming or correcting. Include ordinary correct examples as well as errors. Save before closing a review tab. Repeat across unrelated videos for each label. Build again after a batch. The trainer never treats an automatic decision as a manual vote.
-- **Use the result** — Select **Show in folder** and import the chosen JSON through Handy Adaptive in Marinara. The existing extension can stay installed. The desktop exports use the entire installation cache, including usable portions of partial analyses. Approval to update GitHub does not imply a live install, hardware test or deployment.
+- **Use the result** — Select **Show in folder** and import the chosen JSON through Handy Adaptive in Marinara. A trainer-only update can keep the existing extension. The desktop exports use the entire installation cache, including usable portions of partial analyses. Approval to update GitHub does not imply a live install, hardware test or deployment.
 
 See [TRAINING.md](../TRAINING.md) for detailed controls, [the user guide](USER_GUIDE.md) for playback and [Marinara setup](MARINARA.md) for a fresh installation. The repository is authoritative if external notes differ.
 
@@ -109,20 +132,22 @@ node --check image-bridge/server.mjs
 git diff --exit-code -- dist/marinara
 ```
 
-Use Node 22, Python 3.12, FFmpeg and both the Python and Node Playwright Chromium installations for the full suite. If a local browser is unavailable, record the limitation and inspect GitHub Actions. All 25 focused tests across preservation, consensus, refinement and adaptive matching passed in the local rerun. The package check passed too. The browser suite ran in CI because local Chromium was unavailable. Both Windows and Linux jobs passed on each of #34, #35 and #36. The tests include mock providers, CPU fixtures, simulated device behavior, archive fidelity and packaged browser flows. They do not establish performance on the owner's hardware. The previous intermittent Marinara picture-settings timeout is worth checking if it recurs.
+Use Node 22, Python 3.12, FFmpeg and both the Python and Node Playwright Chromium installations for the full suite. If a local browser is unavailable, record the limitation and inspect GitHub Actions. The tests use mock providers, CPU fixtures, simulated device behavior and packaged browser flows. They do not establish performance on the owner’s hardware. If a picture-settings check times out, record which status was visible and rerun the combined suite.
 
 For downloadable changes, update versions in both manifests (`manifest.json` and `package.json`), README, user guide, desktop header and launcher notes. Run `node scripts/build-marinara.mjs` and `python3 scripts/package-release.py`. Remove the superseded versioned ZIP from the release tree and verify all three archives. Open a pull request and inspect both jobs. Retain the #37 main-only push trigger, pull-request coverage, documentation exclusions, cancellation of superseded runs and Playwright cache. Documentation-only changes may have no workflow run.
 
 ### Release verification
+
+For 0.23.1, the package checker compares each archive member with its source. The [Chroma worker checks](https://github.com/RyuNinja00/chroma-likeness/actions/runs/50960702973) cover worker 0.13.2. To verify these versions together, use the two environment variables in [the integration test instructions](BEHAVIOR.md#marinara-coexistence-with-chroma-likeness) and confirm the browser log names worker 0.13.2. No live install or device test was performed.
 
 [PR #38](https://github.com/RyuNinja00/handy-adaptive/pull/38) merged to main as [`5916d5a`](https://github.com/RyuNinja00/handy-adaptive/commit/5916d5a0ff8a89b3490c5a38b714aae1b6559b45). [Windows startup and Linux verification](https://github.com/RyuNinja00/handy-adaptive/actions/runs/50891208376) both passed on the combined pull request. The merge includes the commits from #34, #35 and #36. Those earlier pull requests targeted intermediate branches. Their work is already on main. Relative to the v0.23.0 feature tip, the integration changed only the GitHub Actions workflow.
 
 The trainer archive is the Windows download. The Marinara archive is for the extension. The versioned archive is the full release. Compare the matching SHA-256 value with `Get-FileHash .\handy-adaptive-trainer.zip -Algorithm SHA256` in PowerShell, substituting the downloaded filename as needed.
 
 ```text
-cd0d80c2067aa37abdf9bd634b4efc32a2bea7ad9a0f79457ec90b4165deb47a  dist/handy-adaptive-marinara.zip
-1cc4193f463548a8a22684684e8250c4e3187ebb609369e2a4c4391d191c1018  dist/handy-adaptive-trainer.zip
-c68d935d10ee7b25c8961f744948702f41a8da8b89bcd221ac0e4ee1e4ad3fc6  dist/handy-adaptive-v0.23.0.zip
+d0ddb049019a839acac0a8bc5f9b86f70226981cddb87f9badfdb9efe166d10b  dist/handy-adaptive-marinara.zip
+c1f1499bdc2228201909911e72b8e958df16cc9e9fd5990a9f9bc2fd4f32c670  dist/handy-adaptive-trainer.zip
+e78069b668bd1c37d7cc89971f58bb54894b666991bed0bc2d40ea19f55606f4  dist/handy-adaptive-v0.23.1.zip
 ```
 
 For an extension update, import the new archive, approve it and reload the tab. For an existing Unraid installation, the earlier update command is `sh /mnt/user/appdata/handy-trainer/install.sh` if that is the configured path. Do not run deployment commands without separate authorization.
@@ -132,5 +157,5 @@ For an extension update, import the new archive, approve it and reload the tab. 
 - #23–27 added Docker training, pause and resume, finished-only container export, validation fixes, archive checks and handling for repeated model failures. Model refusal reporting prevents wasted runs. Keep it distinct from application-level content policy.
 - #28 improved interrupted replies and the one-picture handshake with Likeness. #29 added the Unraid installer. #30 added recursive guided pairing and unpaired-file reporting. #31 handled Windows FFmpeg decoding and skipped redundant length checks. #32 improved model-server address and API key handling. #33 added project context and handoff documents.
 - Real use exposed issues missed by earlier mock tests, including Windows encoding, API authentication and confusion between LM Studio ports. Verify actual use before treating operational issues as closed. The Windows trainer delivers the desktop refinement UI. Docker and CLI workflows do not automatically gain every desktop option.
-- Retain the earlier cross-project findings. A temporary combined test covered Likeness 4.4.4 and Handy 0.17.1. Recreate it as a permanent integration test using DECISIONS.md if needed. Check the Handy panel and Likeness Activity log during troubleshooting. A previous picture-settings timeout passed four clean reruns.
+- Retain the earlier cross-project findings. A temporary combined test covered Likeness 4.4.4 and Handy 0.17.1. The current cross-project checks are in `tests/marinara_e2e.mjs`. Check the Handy panel and Likeness Activity log during troubleshooting. A previous picture-settings timeout passed four clean reruns.
 - For model troubleshooting, record the vision model build, image token budget, sampling and model-server settings before comparing output. The earlier 1,024-image-token suggestion is an unverified server-side experiment. Where supported, compare it on identical held-out samples. Do not change defaults based on that suggestion alone.

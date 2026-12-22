@@ -26,6 +26,19 @@ const bundle = fs.readFileSync(path.join(pkg, 'extension.js'), 'utf8');
 const css = fs.readFileSync(path.join(pkg, 'extension.css'), 'utf8');
 const EXT = { id: 'ext1', name: 'Handy Adaptive', contentHash: 'sha256:test' };
 
+// Optionally exercise the installed native worker's real selection logic on
+// messages produced by the browser. No live service or provider keys required.
+const chroma = process.env.CHROMA_SERVER_DIR
+    ? await import(path.resolve(process.env.CHROMA_SERVER_DIR, 'worker.mjs')) : null;
+function checkWorker(message, expected) {
+    if (!chroma) return;
+    const row = { ...message, createdAt: new Date(Date.now() - 30000).toISOString() };
+    for (const extra of [row.extra, JSON.stringify(row.extra)]) {
+        const result = chroma.nextReply([{ ...row, extra }], { enabledAt: 1 }, 'chat1', null);
+        assert.equal(result.pending ? 'wait' : result.reply ? 'eligible' : 'skip', expected);
+    }
+}
+
 const state = { storage: {}, lorebooks: [], entries: [], regex: [], chats: {}, handy: [], generations: [], csrfFailures: 0, next: null, ids: 0,
     pictures: [], uploads: [], imageFail: false, venice: [], veniceFail: 0 };
 // Venice's POST /image/multi-edit: unknown fields are rejected, the answer is the picture itself
@@ -158,9 +171,12 @@ const server = http.createServer(async (req, res) => {
     }
     let mm;
     // Marinara's image connections, avatar-generation, chat Gallery and message extras
+    if (p === '/api/chats' && m === 'GET') return json(200, Object.values(chatsMeta));
+    if ((p === '/api/gallery/chat1' || p === '/api/agents') && m === 'GET') return json(200, []);
     if (p === '/api/connections' && m === 'GET') return json(200, connectionsDb);
     if (p === '/api/characters/avatar-generation' && m === 'POST') {
         state.pictures.push(body);
+        if (state.onDraw) { const fn = state.onDraw; state.onDraw = null; fn(state.chats.chat1.at(-1)); }
         if (!connectionsDb.some((c) => c.id === body.connectionId && c.provider === 'image_generation')) return json(400, { error: 'Image generation connection not found' });
         if (!body.appearance) return json(400, { error: 'appearance description is required' });
         if (state.imageFail) return json(500, { error: 'SpicyAPI image generation failed: content error' });
@@ -183,6 +199,10 @@ const server = http.createServer(async (req, res) => {
     if ((mm = p.match(/^\/api\/chats\/([^/]+)\/messages\/([^/]+)\/extra$/)) && m === 'PATCH') {
         const msg = (state.chats[mm[1]] || []).find((x) => x.id === mm[2]);
         if (!msg) return json(404, { error: 'Message not found' });
+        if (body?.handyPicture?.state === 'drawing' && state.dropMark) {
+            state.dropMark = false;
+            return json(200, msg); // a lost update must not start a provider call
+        }
         if (body?.handyPicture) (state.marks ||= []).push({ id: mm[2], state: body.handyPicture.state });
         msg.extra = { ...(msg.extra || {}), ...body }; return json(200, msg);
     }
@@ -224,6 +244,7 @@ const server = http.createServer(async (req, res) => {
         let target;
         if (nx.mode === 'new' || !lastAi) { target = { id: newId('m'), role: 'assistant', content: '', characterId: nx.characterId || 'c1' }; chat.push(target); }
         else target = lastAi;
+        if (nx.extra) target.extra = nx.extra;
         const finalContent = nx.mode === 'continue' ? target.content + nx.content : nx.content;
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         for (const t of finalContent.match(/.{1,8}/gs) || []) { res.write(`data: ${JSON.stringify({ type: 'token', data: t })}\n\n`); await new Promise((r) => setTimeout(r, 10)); }
@@ -324,6 +345,47 @@ try {
     await pg.waitForFunction(() => (window.__extReady && document.querySelector('#handy_panel')) || window.__extError, null, { timeout: 10000 });
     assert.equal(await pg.evaluate(() => window.__extError), undefined, 'extension failed to start');
 
+    if (process.env.CHROMA_CLIENT_DIR) await step('Chroma Likeness co-loads in browser and Docker mode on a phone', async () => {
+        const source = fs.readFileSync(path.resolve(process.env.CHROMA_CLIENT_DIR, 'extension.js'), 'utf8');
+        const content = fs.readFileSync(path.resolve(process.env.CHROMA_CLIENT_DIR, 'extension.css'), 'utf8');
+        const style = await pg.addStyleTag({ content });
+        await pg.setViewportSize({ width: 375, height: 568 });
+        for (const enabled of [false, true]) {
+            await pg.evaluate(async ({ source, enabled }) => {
+                const storage = { config: { version: 2, veniceDefault: true }, serverRuntime: { enabled, protocol: 'native-v1', scope: 'all' } };
+                const timers = new Set(), cleanup = [];
+                const api = {
+                    storage: { get: async () => structuredClone(storage), patch: async v => Object.assign(storage, v) },
+                    fetch: async (input, init) => {
+                        const url = new URL(input, location.href);
+                        if (url.origin !== location.origin || (init?.method || 'GET') !== 'GET') throw Error('No external calls in co-load test');
+                        return fetch(input, init);
+                    },
+                    setTimeout: (...args) => { const id = setTimeout(...args); timers.add(id); return id; },
+                    setInterval: (...args) => { const id = setInterval(...args); timers.add(id); return id; },
+                    clearTimeout, clearInterval, onCleanup: fn => cleanup.push(fn),
+                };
+                window.__stopChroma = async () => {
+                    for (const fn of cleanup) await fn();
+                    timers.forEach(id => clearInterval(id));
+                };
+                const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+                await new AsyncFunction('marinara', source)(api);
+            }, { source, enabled });
+            for (const selector of ['#chroma-likeness-launch', '#handy_stop']) {
+                assert.ok(await pg.$eval(selector, el => {
+                    const r = el.getBoundingClientRect();
+                    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                }), selector + ' remains reachable');
+            }
+            await pg.click('#chroma-likeness-launch', { timeout: 2000 });
+            await pg.waitForSelector('#chroma-likeness-panel[open]', { timeout: 3000 });
+            await pg.evaluate(() => window.__stopChroma());
+            assert.ok(await pg.isVisible('#handy_panel'));
+        }
+        await style.evaluate(el => el.remove());
+        await pg.setViewportSize({ width: 1280, height: 860 });
+    });
     await step('runs inside Marinara\'s full page runtime and shows the SillyTavern panel', async () => {
         assert.ok(await pg.isVisible('#handy_panel #handy_stop'));
         assert.ok(await pg.isVisible('#handy_settings_btn'));
@@ -402,11 +464,23 @@ try {
     });
     await step('a reply cut off by a dropped connection is still read once Marinara has saved it', async () => {
         // a phone that sleeps mid-reply drops its stream; Marinara keeps generating and saves the reply
+        await pg.evaluate(() => {
+            const triggers = window.handyAdaptive.triggers;
+            const original = triggers.heard;
+            window.__restoreHeard = () => { triggers.heard = original; };
+            window.__heard = [];
+            triggers.heard = function (text) { window.__heard.push(text); return original.call(this, text); };
+        });
         state.expectCut = true;
         state.next = { mode: 'new', content: 'She slows right down. <handy stop/>', cut: true };
         await pg.evaluate(() => window.sendTurn({ chatId: 'chat1', userMessage: 'keep going' }).catch(() => 'cut'));
+        state.chats.chat1.push({ id: newId('m'), role: 'assistant', content: 'Faster now.',
+            extra: JSON.stringify({ chromaLikeness: true, chromaServerJob: 'caption' }) });
         assert.ok(await running(), 'nothing was confirmed on the stream itself');
         await waitFor(async () => !(await running()), 'the saved reply was found and its stop tag ran', 15000);
+        const heard = await pg.evaluate(() => { window.__restoreHeard(); return window.__heard; });
+        assert.ok(heard.some(text => text.includes('<handy stop/>')));
+        assert.ok(!heard.includes('Faster now.'), 'background Chroma caption ignored');
         await pg.evaluate(() => window.handyAdaptive.run({ act: 'cowgirl', intensity: 0.5 }));
         await waitFor(running, 'manual start');
     });
@@ -886,6 +960,7 @@ try {
         const picMsg = state.chats.chat1.at(-1);
         assert.deepEqual((state.marks || []).filter((x) => x.id === picMsg.id).map((x) => x.state), ['drawing', 'done']);
         assert.equal(picMsg.extra.handyPicture.state, 'done');
+        checkWorker(picMsg, 'skip');
         // Marinara finishing its agents can write its own copy of the message over ours: the picture is put back
         picMsg.extra = {};
         await waitFor(() => picMsg.extra?.attachments?.length === 1 && picMsg.extra.attachments[0].url === att.url, 'a picture lost from the reply is put back', 12000);
@@ -1041,6 +1116,8 @@ try {
         await waitFor(() => pics() === n + 1, 'failed attempt');
         await waitFor(async () => /picture failed/.test(await pg.textContent('#handy_pic_status')), 'failure shown');
         state.imageFail = false;
+        await waitFor(() => state.chats.chat1.at(-1).extra?.handyPicture?.state === 'failed', 'marker released');
+        checkWorker(state.chats.chat1.at(-1), 'eligible');
         assert.equal((state.marks || []).at(-1).state, 'failed', 'a picture that could not be drawn is marked failed, so Chroma Likeness may still picture the reply');
 
         // a new game session starts fresh, but a cast woman he ❤ comes back looking the same
@@ -1052,6 +1129,58 @@ try {
         await waitFor(() => pics() === n + 1, 'cuckqueen picture');
         assert.equal(state.pictures.at(-1).referenceImages?.length, 1, 'her ❤ picture carries over');
         assert.match(lastEntry(), /Introduce the other woman with a recognizable face/);
+        await step('Handy respects Chroma ownership and skips unconfirmed picture requests without blocking motion', async () => {
+            const content = 'The garden. <handy act="blowjob" her="Dana" img="garden portrait"/>';
+            const chromaExtra = { chromaLikeness: true, chromaServerJob: 'docker-job', likenessCast: ['c1'],
+                attachments: [{ type: 'image', url: '/api/gallery/file/chat1/c.png', chromaServerJob: 'docker-job' }] };
+            const before = pics();
+            state.next = { mode: 'new', content, extra: JSON.stringify(chromaExtra) };
+            await G(() => window.sendTurn({ chatId: 'chat1' }));
+            await waitFor(async () => await act() === 'blowjob', 'motion with existing Chroma picture');
+            assert.equal(pics(), before);
+            assert.deepEqual(JSON.parse(state.chats.chat1.at(-1).extra), chromaExtra);
+            state.dropMark = true;
+            await turn(content);
+            assert.equal(state.dropMark, false);
+            assert.equal(pics(), before, 'no drawing without a confirmed reservation');
+
+            let during;
+            state.onDraw = msg => {
+                during = structuredClone(msg);
+                Object.assign(msg.extra, structuredClone(chromaExtra));
+            };
+            await turn(content);
+            assert.equal(during.extra.handyPicture.state, 'drawing');
+            checkWorker(during, 'wait');
+            const raced = state.chats.chat1.at(-1);
+            await waitFor(() => raced.extra?.handyPicture?.state === 'failed', 'yield to Chroma');
+            assert.deepEqual(raced.extra.attachments, chromaExtra.attachments);
+            assert.equal(raced.extra.chromaServerJob, 'docker-job');
+
+            state.onDraw = msg => { msg.content = 'A corrected reply'; };
+            await turn(content);
+            const edited = state.chats.chat1.at(-1);
+            await waitFor(() => edited.extra?.handyPicture?.state === 'failed', 'release after edit');
+            assert.equal(edited.extra.attachments, undefined);
+
+            state.onDraw = msg => {
+                msg.extra.handyPicture = { state: 'drawing', requestId: 'other-tab', at: Date.now() };
+            };
+            await turn(content);
+            await waitFor(() => G(() => !window.handyAdaptive.images.busy), 'other tab owns this reply');
+            const other = state.chats.chat1.at(-1).extra;
+            assert.equal(other.handyPicture.requestId, 'other-tab');
+            assert.equal(other.handyPicture.state, 'drawing');
+            assert.equal(other.attachments, undefined);
+
+            await turn(content);
+            const repaired = state.chats.chat1.at(-1);
+            await waitFor(() => repaired.extra?.handyPicture?.state === 'done', 'Handy draws without Chroma');
+            repaired.extra = structuredClone(chromaExtra);
+            await new Promise(resolve => setTimeout(resolve, 5400));
+            assert.deepEqual(repaired.extra, chromaExtra, 'delayed repair respects Chroma replacement');
+            if (chroma) console.log('  Chroma worker ' + chroma.WORKER_VERSION + ' checked drawing, done and failed');
+        });
         // turned off: no instructions, no pictures
         await openSettings(); await pg.uncheck('#handy_img_on'); await pg.click('#handy-st-settings .handy-st-close');
         n = pics();

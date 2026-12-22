@@ -18,7 +18,13 @@ function isAllowedOrigin(origin) {
     const u = new URL(origin);
     if (!['http:', 'https:'].includes(u.protocol)) return false;
     const h = u.hostname.replace(/^\[|\]$/g, '');
-    return h === 'localhost' || !isPublicIp(h);
+    if (h === 'localhost' || h === '::1') return true;
+    if (net.isIPv6(h)) return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/i.test(h);
+    if (!net.isIPv4(h)) return false;
+    const [a, b] = h.split('.').map(Number);
+    return a === 127 || a === 10 || (a === 192 && b === 168) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254);
   } catch { return false; }
 }
 const CACHE_MS = 15 * 60 * 1000;
@@ -188,7 +194,7 @@ function cors(res, origin) {
     res.setHeader('Access-Control-Expose-Headers', 'X-Image-Source, X-Search-URL, X-Matched-Query');
   }
 }
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   cors(res, origin);
   res.setHeader('Cache-Control', 'no-store');
@@ -212,4 +218,4 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ error: e.message }));
   }
 });
-server.listen(PORT, HOST, () => console.log('Handy image bridge: http://' + HOST + ':' + PORT));
+server.listen(PORT, HOST, () => console.log('Handy image bridge: http://' + HOST + ':' + server.address().port));

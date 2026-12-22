@@ -126,7 +126,8 @@ server.listen(0, async () => {
     check('panel: every feedback button, the intensity slider, Finished and STOP act on the device', !dead.length && slid === 0.8 && wound <= 0.05 && !(await p.evaluate(() => handyAdaptive.actEngine.running)), dead.length ? `no effect: ${dead.join(', ')}` : '');
     // every button and control in the settings drawer
     await p.$eval('#extensions_settings2 .inline-drawer-content', (e) => { e.style.display = 'block'; });
-    p.on('filechooser', (fc) => fc.setFiles([]).catch(() => {}));   // Import buttons open a file picker
+    let upload = [];
+    p.on('filechooser', (fc) => fc.setFiles(upload).catch(() => {}));   // Import buttons open a file picker
     await p.click('#handy_test'); await p.waitForTimeout(400);
     const status = await p.textContent('#handy_status');
     check('settings: Test connection reports the result', /connected/.test(status), status);
@@ -141,13 +142,34 @@ server.listen(0, async () => {
     const slid2 = (await st()).characters['vex.png'].traits.tempo === 0.6;
     await p.click('#handy_char_reread'); await p.waitForTimeout(150);
     const reread = (await st()).characters['vex.png'].custom === false;
+    await p.evaluate(() => {
+        const r = stCtx.extensionSettings.handy_adaptive.characters['vex.png'];
+        r.phaseMotifs = { 'mid:test': 1 }; r.actTrans = { 'a>b': 1 };
+    });
     await p.click('#handy_char_forget'); await p.waitForTimeout(150);
+    const forgotten = (await st()).characters['vex.png'];
+    check('forget learning clears phase and transition preferences', !Object.keys(forgotten.phaseMotifs).length && !Object.keys(forgotten.actTrans).length);
     await p.evaluate(() => { stCtx.extensionSettings.handy_adaptive.characters['vex.png'].minutes = 42; });
     await p.click('#handy_char_delete'); await p.waitForTimeout(150);
     const fresh = (await st()).characters['vex.png'];   // the character in control is read again from the card, with no history
     check('settings: character sliders, Re-read card, Forget learning and Delete work', slid2 && reread && (!fresh || fresh.minutes === 0), `slider ${slid2}, re-read ${reread}, after delete minutes ${fresh?.minutes}`);
     let dl = 0; p.on('download', () => dl++);
     await p.click('#handy_export'); await p.waitForTimeout(300);
+    const data = await st();
+    const profileFile = json => ({ name: 'taste.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(json)) });
+    upload = profileFile({ ...data.profile, characters: data.characters, sessions: 17, banned: { a: true, b: true },
+        motifStats: { a: { nope: 3, love: 0 }, b: { nope: 4, love: 0 } } });
+    await p.click('#handy_import');
+    await p.waitForFunction(() => handyAdaptive.profile().sessions === 17);
+    await p.click('#handy_inspector summary');
+    await p.click('[data-unban="__all__"]');
+    const unbanned = (await st()).profile;
+    check('unban all clears rejection counters', !Object.keys(unbanned.banned).length && !unbanned.motifStats.a.nope && !unbanned.motifStats.b.nope);
+    upload = profileFile({ sessions: 88, favorites: [null], actTrans: { 'a>b': 'invalid' } });
+    await p.click('#handy_import');
+    await p.waitForFunction(() => toasts.some(m => m.includes('Invalid profile field')));
+    check('malformed nested profile leaves prior data intact', (await st()).profile.sessions === 17);
+    upload = [];
     await p.click('#handy_import'); await p.waitForTimeout(150);
     await p.click('#handy_lib_import'); await p.waitForTimeout(150);
     await p.click('#handy_lib_reset'); await p.waitForTimeout(150);

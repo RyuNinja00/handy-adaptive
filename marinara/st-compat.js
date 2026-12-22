@@ -68,7 +68,7 @@ async function mapi(method, path, body) {
     const r = await nativeFetch.call(window, '/api' + path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     if (!r.ok) {
         let msg = ''; try { msg = (await r.json()).error || ''; } catch { /* not json */ }
-        throw new Error(`${method} ${path} → HTTP ${r.status}${msg ? `: ${msg}` : ''}`);
+        throw Object.assign(new Error(`${method} ${path} → HTTP ${r.status}${msg ? `: ${msg}` : ''}`), { status: r.status });
     }
     return r.status === 204 ? null : r.json();
 }
@@ -350,7 +350,7 @@ async function afterReply(res, chatId, before, current) {
     }
     if (!current()) return;
     if (!completed && !failed) return catchUp(chatId, before, current);   // the connection broke: Marinara keeps going
-    if (!completed || !saved.size) return;
+    if (failed || !completed || !saved.size) return;
     await new Promise((r) => setTimeout(r, 400));
     if (!current()) return;
     let msgs;
@@ -389,7 +389,7 @@ async function hookedFetch(input, init) {
     const loadingScene = selectChat(chatId), ticket = navigation;
     let stopTicket = window.handyAdaptive?.stopGeneration();
     const current = () => ticket === navigation && generation === turn && scene.chatId === chatId && stopTicket === window.handyAdaptive?.stopGeneration();
-    let before = new Map();
+    let before = null;
     try {
         await loadingScene;
         if (ticket !== navigation) return nativeFetch.apply(window, arguments);
@@ -412,7 +412,8 @@ async function hookedFetch(input, init) {
         catch (e) { console.warn('[Handy] could not snapshot recent messages', e); }
     } catch (e) { console.warn('[Handy]', e); }
     const res = await nativeFetch.call(window, input, init);
-    if (res.ok && current()) {
+    // Without a snapshot even a saved reply may include earlier commands (Continue).
+    if (res.ok && before && current()) {
         let copy = null;
         try { copy = res.clone(); } catch { /* not cloneable */ }
         if (copy) afterReply(copy, chatId, before, current);
@@ -454,13 +455,19 @@ async function cleanupUnusedLorebooks() {
     try {
         const list = asList(await mapi('GET', '/lorebooks'));
         const prefix = `${LORE_NAME} · `;
-        const keep = scene.chatId ? `${prefix}${scene.chatId}` : null;
         let removed = 0;
         for (const lb of list) {
-            if (!lb?.id || typeof lb.name !== 'string') continue;
-            if (!lb.name.startsWith(prefix) || lb.name === keep) continue;
-            await mapi('DELETE', `/lorebooks/${enc(lb.id)}`);
-            if (lb.chatId) books.delete(lb.chatId);
+            const id = lb?.chatId;
+            if (!lb?.id || !id || id === selected || lb.isGlobal || lb.name !== prefix + id) continue;
+            // Being in another chat does not make its book unused.
+            try { await mapi('GET', `/chats/${enc(id)}`); continue; }
+            catch (e) { if (e.status !== 404) throw e; }
+            const path = `/lorebooks/${enc(lb.id)}`;
+            const entries = asList(await mapi('GET', path + '/entries'));
+            if (entries.length !== 1 || entries[0]?.name !== LORE_ENTRY || id === selected) continue;
+            if (!window.confirm(`Delete “${lb.name}”? Its chat was not found. This cannot be undone.`)) continue;
+            await mapi('DELETE', path);
+            books.delete(id);
             removed++;
         }
         compatToast(removed ? `Removed ${removed} unused Handy lorebook${removed === 1 ? '' : 's'}` : 'No unused Handy lorebooks found', 'success');

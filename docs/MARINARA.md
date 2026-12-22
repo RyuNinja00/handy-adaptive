@@ -53,6 +53,8 @@ The first time it runs, the extension creates two things in your Marinara librar
 | **Handy Adaptive (managed)** | Lorebooks | Each chat has a separate book identified by its chat ID. Its entry updates when the instructions or feedback change. Upgrading disables the legacy global book. It sits one message from the end of the chat as a system note, the same place SillyTavern puts it. |
 | **Handy Adaptive: hide device tags** | Presets → Regexes | A display-only regex, so `<handy …/>` tags don't show in the chat. The model still sees its earlier tags, which helps it stay consistent. |
 
+The **Clean up unused Handy lorebooks** button checks for managed books whose chat no longer exists. It skips books with extra entries and asks before deleting each orphan. Deletion is permanent.
+
 If you delete either one, the extension recreates it. Click **Hide device tags in chat** for the regex, or just send a message for the lorebook. When you turn the extension off, the lorebook entry is emptied so the AI stops writing tags.
 
 ## How it works in a chat
@@ -144,4 +146,4 @@ By default it listens only on `127.0.0.1:38765`. Check `http://127.0.0.1:38765/h
 
 **Limitations:** Search uses publicly accessible HTML image candidates and may stop working if PornPics changes its markup, blocks automated requests or requires JavaScript. The first downloadable candidate is not guaranteed to match the requested description. The inserted image is temporary DOM content and is not persisted with the chat. The manual **Test inline image (POC)** button continues to show a placeholder and does not exercise the bridge. Automatic requests have a 45-second cooldown. Before searching, the query loses the same words the extension strips from search links (anything pointing at minors or non-consent). These real pictures are separate from **Pictures she sends**: they're never saved, never sent to an image model and never used as a reference for a drawn picture. Only use this feature for lawful adult material and respect site terms.
 
-If Marinara is served from a different origin than `http://localhost:3000` or `http://127.0.0.1:3000`, configure `HANDY_IMAGE_ORIGINS` as a comma-separated list of your Marinara page's exact origin before starting the bridge. Browsers may block a loopback HTTP service from an HTTPS page depending on security settings.
+The bridge accepts HTTP and HTTPS pages on localhost, loopback, private LAN and Tailscale IP addresses by default. For named hosts or a stricter list, set `HANDY_IMAGE_ORIGINS` to a comma-separated list of exact origins, including scheme and port, before starting the bridge. This replaces the defaults. Browsers may block a loopback HTTP service from an HTTPS page depending on security settings.

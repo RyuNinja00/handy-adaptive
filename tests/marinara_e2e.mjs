@@ -189,6 +189,11 @@ const server = http.createServer(async (req, res) => {
     if ((mm = p.match(/^\/api\/chats\/([^/]+)$/)) && m === 'GET') return chatsMeta[mm[1]] ? json(200, chatsMeta[mm[1]]) : json(404, { error: 'Chat not found' });
     if ((mm = p.match(/^\/api\/characters\/personas\/([^/]+)$/))) return json(200, { id: mm[1], name: 'Ryan' });
     if ((mm = p.match(/^\/api\/characters\/([^/]+)$/))) return charsDb[mm[1]] ? json(200, charsDb[mm[1]]) : json(404, {});
+    if ((mm = p.match(/^\/api\/lorebooks\/([^/]+)$/)) && m === 'DELETE') {
+        state.lorebooks = state.lorebooks.filter(l => l.id !== mm[1]);
+        state.entries = state.entries.filter(e => e.lorebookId !== mm[1]);
+        return json(200, {});
+    }
     if (p === '/api/lorebooks' && m === 'GET') return json(200, state.lorebooks);
     if (p === '/api/lorebooks' && m === 'POST') { const lb = { id: newId('lb'), enabled: true, isGlobal: false, ...body }; state.lorebooks.push(lb); return json(200, lb); }
     if ((mm = p.match(/^\/api\/lorebooks\/([^/]+)$/)) && m === 'PATCH') { const lb = state.lorebooks.find((l) => l.id === mm[1]); Object.assign(lb, body); return json(200, lb); }
@@ -807,6 +812,17 @@ try {
         await pg.click('#handy_calib_cancel');                    // (a real click: fails if anything covers it)
         await waitFor(async () => !(await pg.isVisible('#handy_calib')), 'calibration closed');
         await pg.screenshot({ path: path.join(root, 'tests', 'marinara_settings.png') });
+    });
+    await step('cleanup preserves other chats and custom entries, deleting only confirmed orphan books', async () => {
+        for (const id of ['chat2', 'custom', 'gone']) {
+            state.lorebooks.push({ id, name: 'Handy Adaptive (managed) · ' + id, chatId: id, isGlobal: false });
+            state.entries.push({ lorebookId: id, name: 'Device control instructions' });
+        }
+        state.entries.push({ lorebookId: 'custom', name: 'Manual notes' });
+        const keep = state.lorebooks.filter(l => l.id !== 'gone').map(l => l.id);
+        await pg.click('#handy-st-clean-lore');
+        await waitFor(() => !state.lorebooks.some(l => l.id === 'gone'), 'orphan removed');
+        assert.deepEqual(state.lorebooks.map(l => l.id), keep);
     });
     await step('pictures: she sends pictures drawn by Marinara\'s image connection, saved and attached to her message', async () => {
         if (await pg.isVisible('#handy_resume')) await pg.click('#handy_resume');

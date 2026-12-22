@@ -209,6 +209,8 @@ function check(name, cond, detail = '') {
     const lovesBefore = sig.stats.loves;
     h.st.characterId = 1;
     h.handlers.chat_changed('chat-nova');
+    check('new chat starts without the previous act, transition or phrase history',
+        !h.H.actEngine.intent.act && !h.H.actEngine.prevAct && !h.H.actEngine.used.length);
     await h.advance(500);
     h.message('<handy act="handjob" intensity="0.5"/>', { name: 'Nova', original_avatar: 'marinara:nova-2' });
     await h.advance(2000);
@@ -225,13 +227,31 @@ function check(name, cond, detail = '') {
         h.H.actEngine.intent.act === 'blowjob', `act=${h.H.actEngine.intent.act}`);
 }
 
+// Pacing must respect the user's timeout, later commands, and the final wind-down.
+for (const mode of ['idle', 'timed', 'winddown', 'off', 'retag']) {
+    const h = await boot({ settings: { predictivePacing: mode !== 'off', idleStopSec: 45, finishAction: 'winddown' } });
+    h.message(mode === 'timed' ? '<handy act="handjob" duration="60"/>' : '<handy act="handjob"/>');
+    await h.advance(20000);
+    const pr = h.H.profile();
+    pr.acts.handjob = { ...pr.acts.handjob, keptSec: 30 };
+    pr.actTrans['handjob>blowjob'] = 1;
+    if (mode === 'winddown') h.H.feedback('finish');
+    if (mode === 'retag') h.message('<handy act="handjob" intensity="0.3"/>');
+    await h.advance(16000);
+    check('pacing respects ' + mode, h.H.actEngine.intent.act === (mode === 'idle' ? 'blowjob' : 'handjob'));
+    if (mode === 'idle' || mode === 'winddown') {
+        await h.advance(12000);
+        check('automatic pacing cannot extend ' + mode, !h.H.actEngine.running);
+    }
+}
+
 // 9. Structural hardening checks (Marinara compat, image-bridge CORS, Dockerfile)
 {
     const compat = fs.readFileSync(new URL('../marinara/st-compat.js', import.meta.url), 'utf8');
     check('marinara/st-compat.js wires GROUP_MEMBER_DRAFTED, resilient before-map, lorebook cleanup, and hide flush',
         compat.includes("GROUP_MEMBER_DRAFTED: 'group_member_drafted'")
         && compat.includes('chat.characterId')
-        && compat.includes('let before = new Map()')
+        && compat.includes('res.ok && before && current()')
         && compat.includes('cleanupUnusedLorebooks')
         && compat.includes('chars?.current?.()')
         && compat.includes('refreshUi?.()')

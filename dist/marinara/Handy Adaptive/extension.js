@@ -83,7 +83,7 @@ async function mapi(method, path, body) {
     const r = await nativeFetch.call(window, '/api' + path, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
     if (!r.ok) {
         let msg = ''; try { msg = (await r.json()).error || ''; } catch { /* not json */ }
-        throw new Error(`${method} ${path} → HTTP ${r.status}${msg ? `: ${msg}` : ''}`);
+        throw Object.assign(new Error(`${method} ${path} → HTTP ${r.status}${msg ? `: ${msg}` : ''}`), { status: r.status });
     }
     return r.status === 204 ? null : r.json();
 }
@@ -365,7 +365,7 @@ async function afterReply(res, chatId, before, current) {
     }
     if (!current()) return;
     if (!completed && !failed) return catchUp(chatId, before, current);   // the connection broke: Marinara keeps going
-    if (!completed || !saved.size) return;
+    if (failed || !completed || !saved.size) return;
     await new Promise((r) => setTimeout(r, 400));
     if (!current()) return;
     let msgs;
@@ -404,7 +404,7 @@ async function hookedFetch(input, init) {
     const loadingScene = selectChat(chatId), ticket = navigation;
     let stopTicket = window.handyAdaptive?.stopGeneration();
     const current = () => ticket === navigation && generation === turn && scene.chatId === chatId && stopTicket === window.handyAdaptive?.stopGeneration();
-    let before = new Map();
+    let before = null;
     try {
         await loadingScene;
         if (ticket !== navigation) return nativeFetch.apply(window, arguments);
@@ -427,7 +427,8 @@ async function hookedFetch(input, init) {
         catch (e) { console.warn('[Handy] could not snapshot recent messages', e); }
     } catch (e) { console.warn('[Handy]', e); }
     const res = await nativeFetch.call(window, input, init);
-    if (res.ok && current()) {
+    // Without a snapshot even a saved reply may include earlier commands (Continue).
+    if (res.ok && before && current()) {
         let copy = null;
         try { copy = res.clone(); } catch { /* not cloneable */ }
         if (copy) afterReply(copy, chatId, before, current);
@@ -469,13 +470,19 @@ async function cleanupUnusedLorebooks() {
     try {
         const list = asList(await mapi('GET', '/lorebooks'));
         const prefix = `${LORE_NAME} · `;
-        const keep = scene.chatId ? `${prefix}${scene.chatId}` : null;
         let removed = 0;
         for (const lb of list) {
-            if (!lb?.id || typeof lb.name !== 'string') continue;
-            if (!lb.name.startsWith(prefix) || lb.name === keep) continue;
-            await mapi('DELETE', `/lorebooks/${enc(lb.id)}`);
-            if (lb.chatId) books.delete(lb.chatId);
+            const id = lb?.chatId;
+            if (!lb?.id || !id || id === selected || lb.isGlobal || lb.name !== prefix + id) continue;
+            // Being in another chat does not make its book unused.
+            try { await mapi('GET', `/chats/${enc(id)}`); continue; }
+            catch (e) { if (e.status !== 404) throw e; }
+            const path = `/lorebooks/${enc(lb.id)}`;
+            const entries = asList(await mapi('GET', path + '/entries'));
+            if (entries.length !== 1 || entries[0]?.name !== LORE_ENTRY || id === selected) continue;
+            if (!window.confirm(`Delete “${lb.name}”? Its chat was not found. This cannot be undone.`)) continue;
+            await mapi('DELETE', path);
+            books.delete(id);
             removed++;
         }
         compatToast(removed ? `Removed ${removed} unused Handy lorebook${removed === 1 ? '' : 's'}` : 'No unused Handy lorebooks found', 'success');
@@ -1732,6 +1739,45 @@ const EMPTY_PROFILE = () => ({
     arousalK: null, // learned pace: how fast you build (1 / seconds to the edge at full intensity)
 });
 
+// Check the imported copy before replacing either half of the current profile.
+function checkedProfile(input) {
+    const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const requireValid = (ok, field) => { if (!ok) throw new Error(`Invalid profile field: ${field}`); };
+    const scores = v => record(v) && Object.values(v).every(Number.isFinite);
+    const base = EMPTY_PROFILE();
+    requireValid(record(input) && Object.keys(base).some(k => input[k] != null), 'profile');
+    const pr = { ...base, ...input };
+    for (const [key, fallback] of Object.entries(base)) {
+        if (pr[key] == null) pr[key] = fallback;
+        if (Array.isArray(fallback)) requireValid(Array.isArray(pr[key]), key);
+        if (record(fallback)) requireValid(record(pr[key]), key);
+        if (typeof fallback === 'number') requireValid(Number.isFinite(pr[key]), key);
+    }
+    for (const key of ['motifs', 'phaseMotifs', 'actTrans', 'trans', 'finishers']) requireValid(scores(pr[key]), key);
+    for (const key of ['acts', 'patterns', 'motifStats']) requireValid(Object.values(pr[key]).every(scores), key);
+    for (const a of Object.values(pr.acts)) {
+        if (a.n > 0) requireValid(['rateMul', 'ampMul', 'centerShift', 'variation', 'score'].every(k => Number.isFinite(a[k])), 'acts');
+    }
+    requireValid(pr.log.every(record), 'log');
+    for (const f of pr.favorites) {
+        requireValid(record(f) && typeof f.name === 'string' && (f.stats == null || scores(f.stats)), 'favorites');
+        if (f.kind === 'act') {
+            requireValid(record(f.intent) && typeof f.intent.act === 'string', 'favorite act');
+            for (const k of ['speedMul', 'ampMul', 'depthOff', 'varOff', 'intensity', 'depth', 'variation']) {
+                requireValid(f.intent[k] == null || Number.isFinite(f.intent[k]), k);
+            }
+        } else requireValid(typeof f.pattern === 'string' && record(f.params), 'favorite pattern');
+    }
+    if (pr.characters != null) {
+        requireValid(record(pr.characters), 'characters');
+        for (const r of Object.values(pr.characters)) {
+            requireValid(record(r) && record(r.traits), 'character');
+            for (const k of ['motifs', 'phaseMotifs', 'actTrans']) requireValid(r[k] == null || scores(r[k]), k);
+        }
+    }
+    return pr;
+}
+
 function S() {
     const es = ctx().extensionSettings;
     if (!es[MODULE]) es[MODULE] = structuredClone(DEFAULTS);
@@ -1963,11 +2009,12 @@ const api3 = {
 const hspStalled = (st) => { const p = st?.play_state; return p === 3 || p === 4 || (typeof p === 'string' && /starv|pause/i.test(p)); };
 
 // ---------------------------------------------------------------- act engine (synthesizer)
+const freshIntent = () => ({ act: null, intensity: 0.5, variation: null, depth: 0, blend: {}, speedMul: 1, ampMul: 1, depthOff: 0, varOff: 0, preferMotif: null });
 const actEngine = {
     running: false,
     starting: 0,      // starts in progress (device not moving yet, but about to be)
     mode: 'hdsp',     // transport actually in use on the device
-    intent: { act: null, intensity: 0.5, variation: null, depth: 0, blend: {}, speedMul: 1, ampMul: 1, depthOff: 0, varOff: 0, preferMotif: null },
+    intent: freshIntent(),
     prevAct: null, actSwitchedAt: 0,
     buf: [],          // HDSP plan: [{at (epoch ms), pos}]. buf[0] is the point the device is heading to (or resting at).
     used: [],         // [{from, to, act, motif}] epoch ms
@@ -1979,13 +2026,15 @@ const actEngine = {
     hssp: { playStart: 0, actions: null, refill: null, swapMs: 900, timed: false },
     hsp: { origin: 0, streamId: Math.floor(Math.random() * 1e9), count: 0, sentUntil: 0, lock: Promise.resolve(), sending: false, resync: false },
 
-    async apply(cmd) {
+    async apply(cmd, automatic = false, favorite = null) {
         const s = S(); if (!s.enabled) return;
-        if (calib.gate(() => this.apply(cmd))) return;   // first motion of the session: confirm the setup first
+        if (calib.gate(() => this.apply(cmd, automatic, favorite))) return;   // first motion of the session: confirm the setup first
         const my = epoch; this.starting++;
         try {
             if (!cmd._climax && climax.active) climax.cancel();   // any other instruction ends a climax push
             const act = resolveAct(LIB(), cmd.act) || this.intent.act || Object.keys(LIB().acts)[0];
+            if (favorite) chars.lastMove = { name: favorite.name, act, owner: favorite.owner || null, t: Date.now() };
+            else if (cmd.act) chars.lastMove = null;
             if (act !== this.intent.act) {
                 this.recordKept();
                 absorb(0.1);   // keep a little of how you steered the previous act
@@ -2003,9 +2052,11 @@ const actEngine = {
             if (dv !== undefined) this.intent.depth = dv;
             if (!cmd._cue && (cmd.act || iv !== undefined)) chars.noteTag(act, iv);
             if (cmd.blend !== undefined && cmd.blend !== true) this.intent.blend = parseBlend(cmd.blend);
-            lastActivity = Date.now();
+            if (!automatic) lastActivity = Date.now();
+            this.lastCommand = Date.now();
+            this.timedUntil = this.lastCommand + Math.max(0, num(cmd.duration) || 0) * 1000;
             clearTimeout(this.durTimer);   // a "for N seconds" from an earlier tag must not fire into this one
-            clearTimeout(windTimer);       // and a new instruction ends a wind-down
+            clearTimeout(windTimer); windTimer = null;       // and a new instruction ends a wind-down
             if (hamp.running) await hamp.stop();
             if (my !== epoch) return;
             await this.regen(my);
@@ -2313,6 +2364,7 @@ const actEngine = {
     // Halts the device where it is. Safe to call at any time, including while a start is still in progress.
     async stop(reason = '') {
         clearInterval(this.timer); this.timer = null; clearTimeout(this.hssp.refill); clearTimeout(this.durTimer); clearTimeout(regenTimer);
+        chars.lastMove = null;
         settlePhrases();
         this.recordKept();
         const was = this.running, how = was ? this.mode : (['hssp', 'hsp'].includes(S().transport) ? S().transport : 'hdsp');
@@ -2443,7 +2495,7 @@ const anyActive = () => anyRunning() || actEngine.starting > 0 || hamp.starting 
 function stopAll(reason) {
     epoch++;   // cancels every start that is in progress or queued
     try { voice.stop(); } catch { /* not loaded yet */ }
-    clearTimeout(windTimer);
+    clearTimeout(windTimer); windTimer = null;
     windUntil = 0;
     if (!inBeat) clearBeats();   // tags still waiting for their moment in the reply are dropped
     climax.cancel();
@@ -2913,15 +2965,21 @@ function implicitLearn() {
     }
 }
 let lastAutoShift = 0, lastAutoCheck = 0;
+function pacingAllowed(now) {
+    return S().predictivePacing === true && S().enabled && actEngine.running && !actEngine.starting &&
+        !paused && !climax.active && !hold && !game.active && !calib.active &&
+        !windTimer && now >= (actEngine.timedUntil || 0) && !idleOver(now);
+}
 function maybePredictiveShift() {
     const s = S(), now = Date.now();
-    if (!s.predictivePacing || !s.enabled || !actEngine.running || paused || climax.active || hold || game.active || calib.active) return;
+    if (!pacingAllowed(now)) return;
     if (now - lastAutoCheck < 5000 || now - lastAutoShift < 45000 || now - lastActivity >= 180000) return;
     lastAutoCheck = now;
     const cur = actEngine.intent.act; if (!cur) return;
     const pr = s.profile, curA = pr.acts?.[cur];
     const kept = curA?.keptSec;
-    const onFor = (now - actEngine.keptSince) / 1000;
+    const command = actEngine.lastCommand;
+    const onFor = (now - Math.max(actEngine.keptSince, command || 0)) / 1000;
     if (!kept || kept < 25 || onFor < kept * 0.9) return;
     const lib = LIB(), r = chars.current();
     const candidates = Object.keys(lib.acts).filter((a) => a !== cur).map((a) => {
@@ -2929,15 +2987,15 @@ function maybePredictiveShift() {
         const score = (pr.actTrans?.[key] || 0) + 0.8 * (r?.actTrans?.[key] || 0);
         return { act: a, score };
     }).filter((x) => x.score > 0.2).sort((a, b) => b.score - a.score);
-    lastAutoShift = now;
-    if (candidates.length) {
+    enqueue(() => {
+        if (!pacingAllowed(Date.now()) || actEngine.intent.act !== cur || actEngine.lastCommand !== command) return;
+        lastAutoShift = Date.now();
+        if (!candidates.length) return actEngine.regen();
         const nextAct = candidates[0].act;
         const nextIv = clamp(actEngine.intent.intensity + 0.05, 0.2, 0.95);
         logEvent('auto-shift:' + nextAct);
-        enqueue(() => actEngine.running && actEngine.apply({ act: nextAct, intensity: nextIv, _cue: true }));
-    } else {
-        enqueue(() => actEngine.running && actEngine.regen());
-    }
+        return actEngine.apply({ act: nextAct, intensity: nextIv, _cue: true }, true);
+    });
 }
 function logEvent(kind) {
     const pr = S().profile;
@@ -4457,7 +4515,7 @@ function finishSignal(fromText = false) {
         const r = chars.current();
         if (r) {
             r.finishes++; chars.act(r, actEngine.intent.act).score += 1;
-            const se = chars.sess(r), mv = chars.lastMove && chars.lastMove.act === actEngine.intent.act && Date.now() - chars.lastMove.t < 600000 ? chars.lastMove.name : null;
+            const se = chars.sess(r), mv = activeSignature()?.name;
             se.finishes++; se.finishedWith.push(`during ${actEngine.intent.act}${mv ? `, the signature move "${mv}"` : ''}${climax.active ? ', after a climax push' : ''}`);
         }
         // remember exactly which phrases were playing: a later climax push reaches for these first
@@ -4474,7 +4532,7 @@ function finishSignal(fromText = false) {
             Object.assign(actEngine.intent, { intensity: 0.05, speedMul: 0.6, varOff: -0.3 });
             clearTimeout(regenTimer); regenTimer = setTimeout(() => enqueue(() => actEngine.running && actEngine.regen()), 0);
         } else if (hamp.running) hamp.params.speed = s.minSpeed;
-        clearTimeout(windTimer);
+        clearTimeout(windTimer); windTimer = null;
         windUntil = Date.now() + 20000;
         windTimer = setTimeout(() => anyRunning() && stopAll('wind-down finished'), 20000);
     }
@@ -4530,7 +4588,7 @@ function activeMotifNow() {
 function activeSignature() {
     const mv = chars.lastMove;
     if (!mv || mv.act !== actEngine.intent.act || Date.now() - mv.t > 600000) return null;
-    if ((mv.owner ?? null) !== (chars.activeKey() ?? null)) return null;
+    if (mv.owner && mv.owner !== chars.activeKey()) return null;
     return S().profile.favorites.find((x) => x.name === mv.name && (x.owner ?? null) === (mv.owner ?? null)) || null;
 }
 function creditSignature(field) {
@@ -4584,10 +4642,9 @@ function findFavorite(name) {
 }
 async function playFavorite(f) {
     f.stats ??= { uses: 0, loves: 0, edges: 0, finishes: 0 };
-    f.stats.uses = (f.stats.uses || 0) + 1;
+    f.stats.uses = (f.stats.uses || 0) + 1; save();
     if (f.kind === 'act') {
-        chars.lastMove = { name: f.name, act: f.intent.act, owner: f.owner || null, t: Date.now() };
-        await actEngine.apply({ act: f.intent.act, preset: { ...f.intent, preferMotif: f.motif || null } });
+        await actEngine.apply({ act: f.intent.act, preset: { ...f.intent, preferMotif: f.motif || null } }, false, f);
     } else await hamp.play(f.pattern, { ...f.params });
 }
 
@@ -5266,7 +5323,7 @@ const ui = {
             const seed = seedStyle(card.text); Object.assign(r, { traits: seed.traits, hits: seed.hits, custom: false, source: 'words', why: '', aiHash: null, hash: textHash(card.text) }); save(); restyle();
             chars.aiRead(key, true).catch(() => {});
         });
-        $('#handy_char_forget').on('click', () => { const r = selChar(); if (r && confirm(`Forget what your feedback taught ${r.name}? (Their card-based style stays.)`)) { Object.assign(r, { learned: EMPTY_LEARNED(), motifs: {}, acts: {}, loves: 0, nopes: 0, intensity: null }); save(); restyle(); } });
+        $('#handy_char_forget').on('click', () => { const r = selChar(); if (r && confirm(`Forget what your feedback taught ${r.name}? (Their card-based style stays.)`)) { Object.assign(r, { learned: EMPTY_LEARNED(), motifs: {}, phaseMotifs: {}, actTrans: {}, acts: {}, loves: 0, nopes: 0, intensity: null }); save(); restyle(); } });
         $('#handy_char_delete').on('click', () => { const key = $('#handy_char_sel').val(), r = selChar(); if (r && confirm(`Delete ${r.name}'s style and history?`)) { delete S().characters[key]; chars.seen.delete(key); save(); restyle(); } });
         $('#handy_cal_start').on('click', () => calib.start());
         $('#handy_cal_clear').on('click', () => { if (confirm('Clear your calibration and use the full device range?')) { if (anyRunning()) stopAll('calibration cleared'); S().calibration = null; S().setupName = null; save(); ui.refresh(); } });
@@ -5300,17 +5357,16 @@ const ui = {
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         });
         $('#handy_import').on('click', () => pickFile((j) => {
-            const { characters, ...taste } = j || {};
-            const base = EMPTY_PROFILE(), merged = { ...base, ...taste };
-            for (const k of Object.keys(base)) {
-                if (merged[k] === null || merged[k] === undefined || (Array.isArray(base[k]) && !Array.isArray(merged[k])) || (typeof base[k] === 'object' && base[k] && !Array.isArray(base[k]) && (typeof merged[k] !== 'object' || Array.isArray(merged[k])))) merged[k] = base[k];
-            }
+            const { characters, ...merged } = checkedProfile(j);
             S().profile = merged;
             if (characters && typeof characters === 'object' && !Array.isArray(characters)) { S().characters = characters; chars.seen.clear(); }
             save(); ui.refresh(); updatePrompt(); toast('Profile imported', 'success'); }));
         $('#handy_inspector_body').on('click', '[data-unban]', function () {
             const id = this.dataset.unban, pr = S().profile;
-            if (id === '__all__') pr.banned = {};
+            if (id === '__all__') {
+                for (const key of Object.keys(pr.banned)) if (pr.motifStats[key]) pr.motifStats[key].nope = 0;
+                pr.banned = {};
+            }
             else { delete pr.banned[id]; if (pr.motifStats?.[id]) pr.motifStats[id].nope = 0; }
             save(); ui.refresh(); updatePrompt(); toast(id === '__all__' ? 'Unbanned all phrases' : `Unbanned ${id}`, 'success');
         }).on('click', '[data-sig-play]', function () {
@@ -5574,7 +5630,17 @@ jQuery(() => {
     });
     // A game that hasn't had a reply yet goes with you to the new chat: in Marinara the extension only learns
 // which chat you're in when you send a message, so "open a chat, press Start, say hi" must keep the game.
-    c.eventSource.on(ev.CHAT_CHANGED, () => { hold = false; direction = ''; currentMoment = previousMoment = null; cast.cur = null; stopAll(); if (!(game.active && !game.replies)) game.reset(); focus.clear(); pending = []; images.reset(); edges = 0; chars.who = null; chars.speaker = null; chars.partner = null; chars.lastMove = null; chars.current(); ui.refresh(); updatePrompt(); });
+    c.eventSource.on(ev.CHAT_CHANGED, () => {
+        hold = false; direction = ''; currentMoment = previousMoment = null; cast.cur = null;
+        stopAll();
+        // Never learn the new chat's first act as a successor to the previous chat's last act.
+        Object.assign(actEngine, { intent: freshIntent(), prevAct: null, actSwitchedAt: 0, used: [], lastMotif: null });
+        lastAutoShift = lastAutoCheck = 0;
+        if (!(game.active && !game.replies)) game.reset();
+        focus.clear(); pending = []; images.reset(); edges = 0;
+        chars.who = null; chars.speaker = null; chars.partner = null; chars.lastMove = null;
+        chars.current(); ui.refresh(); updatePrompt();
+    });
     const escKey = e => { if (e.key === 'Escape' && S().enabled && S().escStops && !paused) userPause('Esc'); };
     document.addEventListener('keydown', escKey);
     const unloading = () => {

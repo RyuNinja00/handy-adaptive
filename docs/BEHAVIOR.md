@@ -53,7 +53,7 @@ Affected paths: `docker/Dockerfile`, `image-bridge/server.mjs`, `package.json`, 
 Old vs. new behavior:
 - **Hardening & bug fixes**:
   - `docker/Dockerfile` now copies the full `trainer/` directory (`COPY trainer/ /app/trainer/`) so `visual.py`, `hybrid.py`, `specialist.py`, `refine.py`, `adaptive.py`, and `desktop.py` are available inside Docker/Unraid containers.
-  - `marinara/st-compat.js` clears stale `scene.characters` before `CHAT_CHANGED`, initializes `chars.current()` after `loadScene()`, decouples `before` message snapshots from `syncPrompt()` so transient lorebook/message errors never skip `afterReply()`, and adds a one-click **Clean up unused Handy lorebooks** button.
+  - `marinara/st-compat.js` clears stale `scene.characters` before `CHAT_CHANGED`, initializes `chars.current()` after `loadScene()`, takes message snapshots independently of prompt sync, and skips unverified turns if history is unavailable. Cleanup confirms each orphan and preserves other chats and books with extra entries.
   - `index.js` clears `chars.lastMove` on `CHAT_CHANGED`, scopes `creditSignature()` to the active character owner, revokes profile export blob URLs, and deep-guards profile import fields.
   - `image-bridge/server.mjs` exposes `X-Image-Source`, `X-Search-URL`, and `X-Matched-Query` via `Access-Control-Expose-Headers` and permits local/private LAN & Tailscale origins by default while blocking public web origins.
   - `package.json` wires `tests/trainer_media.py` and `tests/predictive.test.mjs` into `npm test`.
@@ -62,4 +62,10 @@ Old vs. new behavior:
   - **Closed-loop Predictive Pacing (`index.js`)**: Opt-in setting (`predictivePacing: false` by default) that smoothly advances to the highest-scoring learned successor act (or refreshes phase phrasing) when an act plays past 90% of its learned `keptSec` without a new tag.
   - **Per-Character Phase Profiles & Evolving Signature Moves (`synth.js`, `index.js`)**: Each character stores additive `phaseMotifs` and `actTrans` blended into `pickMotif()` (`ownPhase`), and steering an active signature move gently adapts its saved `intent` (`evolveSignature`, 15% EMA).
 
-Validation & rollback: Verified with `python3 tests/preservation.py`, all Python trainer suites, `python3 scripts/package-release.py --check`, `node tests/predictive.test.mjs` (19/19), `node tests/markup.test.mjs`, `node tests/synth.test.mjs`, `node tests/device.sim.mjs`, and `node --check image-bridge/server.mjs`. Roll back cleanly by reverting this branch; all new profile/character fields are additive and backward-compatible.
+Validation & rollback: Verified with `python3 tests/preservation.py`, all Python trainer suites, `python3 scripts/package-release.py --check`, `node tests/predictive.test.mjs`, `node tests/markup.test.mjs`, `node tests/synth.test.mjs`, `node tests/device.sim.mjs`, and `node --check image-bridge/server.mjs`. Roll back cleanly by reverting this branch; all new profile/character fields are additive and backward-compatible.
+
+
+### V2 integration checks
+Changing chats clears the previous act, phrase history and pacing timers so feedback cannot teach a transition across chats. Automatic shifts leave the idle deadline intact. Explicit durations, fresh commands, and wind-down take priority. Disable predictive pacing to return to manual progression. Forget learning clears the selected character’s phase and transition scores. Unban all resets rejection counts for banned phrases. Profile import validates scores and favorites before replacing stored preferences. The image bridge accepts localhost and private IP literals by default. Set HANDY_IMAGE_ORIGINS for specific named hosts.
+
+Run npm test and python3 scripts/package-release.py --check. To roll back v2, restore the release from 733a351. Export preferences first. Deleted orphan books cannot be restored by reverting code.

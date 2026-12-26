@@ -18,7 +18,7 @@ Base [af05ceb](https://github.com/RyuNinja00/handy-adaptive/commit/af05ceb9a75b3
 - Act resolution normalizes case, spaces and hyphens and requires an exact key. Missing acts and blends warn and skip the command, leaving an already running motion unchanged. Stop retains priority. The separate reverse starter is an estimate. A custom library replaces the starters.
 - Not this affects movement examples. Less of this act toggles a summary preference. Less of this scene targets the active visual focus. Historical ratings are preserved. The new summary setting defaults on for compatibility and can be switched off independently of pacing. The main instruction switch still controls all Handy prompt injection.
 - Search and picture paths retain ordinary descriptors and fictional relationship words. Flagged queries are skipped in full. A named fictional adult speaker may be a picture subject. The previous 25-year floor is removed. Adult, consent, real-person and message ownership checks remain. No search or picture handling is used in frame classification.
-- Failed chat snapshots produce a warning. Venice fallback to the configured new-image connection is opt-in for HTTP 402, 429 or 5xx. That fallback sends the written prompt without the reference. Provider rejections and unavailable snapshots are never treated as successful actions.
+- Only the latest picture connection test can update the test result. Failed chat snapshots produce a warning. Venice fallback to the configured new-image connection is opt-in for HTTP 402, 429 or 5xx. That fallback sends the written prompt without the reference. Provider rejections and unavailable snapshots are never treated as successful actions.
 
 ### Validation and rollback
 

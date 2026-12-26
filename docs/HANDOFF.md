@@ -149,9 +149,9 @@ For 0.24.0, the package checker compares each archive member with its source. Th
 The trainer archive is the Windows download. The Marinara archive is for the extension. The versioned archive is the full release. Compare the matching SHA-256 value with `Get-FileHash .\handy-adaptive-trainer.zip -Algorithm SHA256` in PowerShell, substituting the downloaded filename as needed.
 
 ```text
-1ec03dcb8ade1c0d45d728f79689d81a9be29fedb8449104c54bb2b6c4ee67c5  dist/handy-adaptive-marinara.zip
+d9fd2c1a62ab3d9da7a62a2c435b9e8ba92fdd64de99c525f93e5878f494e8e5  dist/handy-adaptive-marinara.zip
 8a365ced50ca6a071a2b34946d7591035a6c6444a84bab2e83178cff24048f84  dist/handy-adaptive-trainer.zip
-3506f77562cf0b3157432ecb06b76f0cd779f0180102b0c4912e86dbaf81d4c2  dist/handy-adaptive-v0.24.0.zip
+04e5b33d31208227c41869065c313d4eb10a44906a486f95c04a5e0d6337d854  dist/handy-adaptive-v0.24.0.zip
 ```
 
 For an extension update, import the new archive, approve it and reload the tab. For an existing Unraid installation, the earlier update command is `sh /mnt/user/appdata/handy-trainer/install.sh` if that is the configured path. Do not run deployment commands without separate authorization.

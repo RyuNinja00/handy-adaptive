@@ -1672,22 +1672,26 @@ const images = {
     },
     async test() {
         const host = this.host(); if (!host) return toast('Generated pictures need Marinara Engine.', 'warning');
+        // The initial check may finish before its follow-up edit. A later click owns the status.
+        const run = this.connectionCheck = Symbol();
         $('#handy_img_status').text('Drawing a test picture…');
         try {
             const out = await host.generate({ prompt: `${S().imageStyle || DEFAULTS.imageStyle}. A black lace thong laid flat on white bedsheets, product photo.`, negativePrompt: IMG_NEG, width: 832, height: 832 });
+            if (run !== this.connectionCheck) return;
             let html = `New pictures work (${esc(out.connection)}).${out.note ? ` <i>${esc(out.note)}.</i>` : ''} <img class="handy-img-test" src="${out.dataUrl}" alt="test picture">`;
             $('#handy_img_status').html(html);
             // then the editing side, from that picture (Venice has its own test button)
             const comfyEdits = S().imageEditConnection === 'comfyui' || (!S().imageEditConnection && S().imageConnection === 'comfyui');
             if (comfyEdits || (S().imageEditConnection !== 'venice' && (await host.connections().catch(() => [])).some((c) => c.edit || c.id === S().imageEditConnection))) {
+                if (run !== this.connectionCheck) return;
                 $('#handy_img_status').append('<div>Checking the editing connection…</div>');
                 try {
                     const ed = await host.generate({ prompt: 'Keep the thong and the sheets exactly the same, but make the lace deep red.', negativePrompt: IMG_NEG, references: [out.dataUrl], width: 832, height: 832 });
                     html += `<div>Keeping a woman the same works too (${esc(ed.connection)}). <img class="handy-img-test" src="${ed.dataUrl}" alt="test edit"></div>`;
                 } catch (e) { html += `<div>The editing connection failed: ${esc(e.message)}</div>`; }
-                $('#handy_img_status').html(html);
+                if (run === this.connectionCheck) $('#handy_img_status').html(html);
             }
-        } catch (e) { $('#handy_img_status').text(`Failed: ${e.message}`); }
+        } catch (e) { if (run === this.connectionCheck) $('#handy_img_status').text(`Failed: ${e.message}`); }
     },
     veniceBox() { $('#handy_venice_box').toggle(S().imageEditConnection === 'venice'); $('#handy_comfy_box').toggle(S().imageConnection === 'comfyui' || S().imageEditConnection === 'comfyui'); },
     async checkComfy() {

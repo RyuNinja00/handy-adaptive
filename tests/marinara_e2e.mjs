@@ -931,6 +931,9 @@ try {
         const saved = connectionsDb.splice(1, 1);
         await pg.click('#handy_img_test');
         await waitFor(async () => /Failed: “SpicyAPI edit” uses an image-editing model \(minimax\/h3-image\/edit\)[\s\S]*text-to-image model/.test(await pg.textContent('#handy_img_status')), 'explained', 15000);
+        // A previous mock edit takes 120 ms and must not overwrite the newer test error.
+        await pg.waitForTimeout(250);
+        assert.match(await pg.textContent('#handy_img_status'), /Failed: “SpicyAPI edit”/, 'latest test result persists');
         connectionsDb.splice(1, 0, ...saved);
         await pg.selectOption('#handy_img_conn', '');
         await pg.click('#handy_img_reload');

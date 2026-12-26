@@ -2362,7 +2362,8 @@ def review_list(cache, training_dir):
             continue
         segs = review_segments(a["windows"])
         video, status = resolve_media(a, training_dir, index)
-        out.append({"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(video), "mediaStatus": status,
+        out.append({"id": sid, "name": os.path.basename(a.get("video", sid)), "video": bool(video),
+                    "mediaStatus": status, "mediaError": MEDIA_ERRORS.get(status),
                     "reviewed": a.get("reviewed"), "complete": a.get("complete", True),
                     "minutes": round((a["windows"][-1]["end"] - a["windows"][0]["start"]) / 60, 1) if a["windows"] else 0,
                     "unknown": sum(retryable(w) for w in a["windows"]),

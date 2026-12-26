@@ -350,7 +350,13 @@ class Desktop:
             folder = str(obj.get("folder", "")).strip()
             if action == "review-folder" and not folder:
                 return {}
-            folder = t.check_folder(t.normalize_folder(folder))
+            try:
+                folder = t.check_folder(t.normalize_folder(folder))
+            except ValueError:
+                if action == "review-folder" and getattr(self, "server", None):
+                    self.server.training_dir = None
+                    self.server.listing = {}
+                raise
             if getattr(self, "server", None):
                 self.server.training_dir = folder
                 self.server.listing = {}

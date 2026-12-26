@@ -98,6 +98,18 @@ class MediaResolutionTests(unittest.TestCase):
         path, status = t.resolve_media(data, str(self.root), {})
         self.assertEqual((path, status), (None, "duplicate"))
 
+    def test_switch_folder_before_retry_or_review(self):
+        import desktop
+        from types import SimpleNamespace
+        ui = SimpleNamespace(server=SimpleNamespace(training_dir="old",listing={"root":"old"}))
+        missing = self.root/"disconnected"
+        with self.assertRaises(ValueError):
+            desktop.Desktop.dispatch(ui,dict(action="review-folder",folder=str(missing)))
+        self.assertIsNone(ui.server.training_dir)
+        self.assertEqual(ui.server.listing,{})
+        desktop.Desktop.dispatch(ui,dict(action="review-folder",folder=str(self.root)))
+        self.assertEqual(ui.server.training_dir,str(self.root))
+
     def test_inaccessible_vs_missing(self):
         # Missing parent directory with no accessible folder -> inaccessible
         data = {"video": str(self.root / "unmounted_drive" / "clip.mp4")}

@@ -266,7 +266,7 @@ function render(){
   $("recover").disabled=busy||listing||!entry?.recoverable;
   $("retryUnknown").disabled=busy||listing||!entry?.video||!canRun||!state.device;
   $("eligible").textContent=listing?"Reading saved work…":entry?
-    entry.recoverable+" recoverable without a model run"+(!entry.video?" · Reconnect the video to retry":""):
+    entry.recoverable+" recoverable without a model run"+(!entry.video?" · "+(entry.mediaError||"Reconnect the video to retry"):""):
     "No videos with unchecked unknown intervals found.";
   $("mode").textContent=(state.device||"cpu").toUpperCase()+($("fast").checked?" fast classifier · ":" classifier · ")+$("window").value+"-second intervals · "+($("recheck").checked?"Recheck selected folder":"Skip finished pairs and resume partial work");
   $("setup").hidden=!!state.device;
@@ -279,7 +279,7 @@ function render(){
   const v=state.video;
   $("videoDetail").hidden=!v;
   if(v){
-    $("intervals").textContent=v.done+" / "+v.total+" intervals complete  ·  "+state.percent+"%  ·  "+v.analyzed+" analyzed  ·  "+v.extra+" second checks";
+    $("intervals").textContent=v.done+" / "+v.total+" intervals complete  ·  "+state.percent+"%  ·  "+v.analyzed+" analyzed  ·  Extra checks "+v.extra;
     $("timing").textContent=v.at+" of "+v.last;
     const age=state.stage_age;
     $("phase").textContent=v.stage+"  ·  "+duration(age)+" in this step";
@@ -314,6 +314,9 @@ async function listVideos(){
   const sel=$("savedVideo"),prev=sel.value;
   listing=true;render();
   try{
+    // The user can switch shares before a training job sets the server folder.
+    try{await request("review-folder",{folder:$("folder").value})}
+    catch(e){folderNote(e.message,"warning")}
     const response=await fetch("/api/videos");
     if(!response.ok)throw Error("Could not load saved videos.");
     choices=(await response.json()).filter(v=>v.unknown);
@@ -377,6 +380,7 @@ function folderNote(message,kind=""){
   $("folderResult").className="small "+kind;
 }
 $("folder").oninput=()=>{folderNote("");render()};
+$("folder").onchange=()=>{if($("resolve").open)listVideos()};
 $("checkFolder").onclick=async()=>{
   const folder=$("folder").value;
   checking=true;render();folderNote("Checking folder access…");
@@ -384,6 +388,7 @@ $("checkFolder").onclick=async()=>{
     const r=await request("check-folder",{folder});
     if($("folder").value===folder){
       $("folder").value=r.folder;
+      if($("resolve").open)listVideos();
       folderNote("Folder accessible. Training will search this folder and its subfolders.","ok");
     }
   }catch(e){if($("folder").value===folder)folderNote(e.message,"warning")}
@@ -393,7 +398,7 @@ $("retry").onclick=connect;
 $("key").onkeydown=e=>{if(e.key==="Enter")connect()};
 $("browse").onclick=async()=>{
   warn("");$("browse").disabled=true;
-  try{const r=await request("browse");if(r.folder){$("folder").value=r.folder;folderNote("")}}
+  try{const r=await request("browse");if(r.folder){$("folder").value=r.folder;folderNote("");if($("resolve").open)listVideos()}}
   catch(e){warn(e)}finally{render()}
 };
 $("show").onclick=()=>request("show").catch(warn);

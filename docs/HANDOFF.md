@@ -150,8 +150,8 @@ The trainer archive is the Windows download. The Marinara archive is for the ext
 
 ```text
 1ec03dcb8ade1c0d45d728f79689d81a9be29fedb8449104c54bb2b6c4ee67c5  dist/handy-adaptive-marinara.zip
-dadf99e81ee10dc8b099914adcbfdb8ed1bcb7f9f28f326c0d33e03552e4e326  dist/handy-adaptive-trainer.zip
-b15f4e64cc5a29dd2bb5911e97daffffcce8838385435dc274401d3450b0b6c2  dist/handy-adaptive-v0.24.0.zip
+8a365ced50ca6a071a2b34946d7591035a6c6444a84bab2e83178cff24048f84  dist/handy-adaptive-trainer.zip
+3506f77562cf0b3157432ecb06b76f0cd779f0180102b0c4912e86dbaf81d4c2  dist/handy-adaptive-v0.24.0.zip
 ```
 
 For an extension update, import the new archive, approve it and reload the tab. For an existing Unraid installation, the earlier update command is `sh /mnt/user/appdata/handy-trainer/install.sh` if that is the configured path. Do not run deployment commands without separate authorization.

@@ -11,6 +11,14 @@ Base [c1dd461](https://github.com/RyuNinja00/handy-adaptive/commit/c1dd46167a984
 - `trainer.py` records retry batches for new runs. `review.html` isolates recovered rows, tracks checked progress, limits keyboard navigation and optionally skips nonmatching playback. Older recoveries are pooled because earlier versions lack batch IDs. Model guesses still marked unknown are excluded. The playback server handles local aborts during header and data writes. Disk and media resolution errors remain visible.
 - For rollback exit the trainer, restore the previous installation and untouched cache, and reimport the earlier library. For side-by-side evaluation use a duplicate cache and the same checked intervals. Install NumPy in the test environment before running `npm test`. The standalone launcher still works without it. Synthetic checks validate behavior, not accuracy on private footage.
 
+## 0.24.1 calibration feedback
+
+On [0.24.0](https://github.com/RyuNinja00/handy-adaptive/commit/c1dd46167a98438fa39234a7f5c628c130b4a44f), two successful ten-point jogs could trigger the stuck warning. The check compared changes in [API v3 relative position](https://devs.handyfeeling.com/apis/handy-rest-v3/) directly to a 0.5 percentage point threshold. For example, readings of 0.50, 0.40 and 0.30 produced two changes of only 0.10.
+
+The check now converts fractional v3 readings to percentage points. It leaves millimeters and v2 readings unscaled and starts a fresh comparison if the reporting unit changes. This can delay a warning until two comparable moves are available. Invalid readings have no vote. The raw position accessor, outgoing commands, stored calibration, speed, travel limits and STOP behavior are unchanged. Only the approved `index.js` entry in the preservation file changed.
+
+The simulator exercises normal, missing, stationary, reversed and mixed-unit reports. The Marinara browser test uses a local mock that supplies both fractional and absolute positions and simulates a stall. Hardware verification remains separate. To roll back, [reimport the previous Marinara ZIP](https://github.com/RyuNinja00/handy-adaptive/blob/c1dd46167a98438fa39234a7f5c628c130b4a44f/dist/handy-adaptive-marinara.zip) as an update, approve the fingerprint and reload all tabs. The earlier false warning can return.
+
 ## 0.24.0 development comparison
 
 Base [af05ceb](https://github.com/RyuNinja00/handy-adaptive/commit/af05ceb9a75b396aab9b6dd2c28b8efa555058a7). Install the development build separately and use a copy of the cache. No data is migrated in bulk. The existing provider, prompts, built-in labels, specialist weights, stop commands, speed and stroke limits are unchanged.

@@ -15,6 +15,8 @@
 
 `dev/trainer-learning-025` starts at [c1dd461](https://github.com/RyuNinja00/handy-adaptive/commit/c1dd46167a98438fa39234a7f5c628c130b4a44f) on the 0.24.0 development line. See [the upgrade guide](../TRAINING.md#personal-classifier) and [behavior and rollback](BEHAVIOR.md). Start with a cache-only build. The desktop worker needs NumPy and reuses the existing specialist weights for optional local embeddings. The launcher stays standard-library-only. Never publish owner caches. Run the personal tests with NumPy installed. The browser fixture checks 62 recoveries among 168 intervals and verifies that the preview does not overwrite the library.
 
+This branch also incorporates the [0.24.1 v3 calibration fix](https://github.com/RyuNinja00/handy-adaptive/commit/df6a2639a8736f5ead270b76ef59f0936d606838) from main. The 0.25.0 comparison leaves those extension behaviors and the upstream preservation lock unchanged.
+
 ### What reached main
 
 The [predictive update](https://github.com/RyuNinja00/handy-adaptive/commit/733a351) and [V2 changes](https://github.com/RyuNinja00/handy-adaptive/commit/3217b29) are already included. The [integration fixes](https://github.com/RyuNinja00/handy-adaptive/commit/1675a85) cover chat isolation, profile imports, pacing, cleanup and the image bridge. Do not reapply the patches. Under **Learned taste**, open **Taste, Character & Signature Inspector** to review preferences. **Predictive pacing** is off by default. [Behavior and rollback](BEHAVIOR.md#v2-integration-checks)
@@ -149,9 +151,9 @@ For 0.25.0, the package checker compares each archive member with its source. Th
 The trainer archive is the Windows download. The Marinara archive is for the extension. The versioned archive is the full release. Compare the matching SHA-256 value with `Get-FileHash .\handy-adaptive-trainer.zip -Algorithm SHA256` in PowerShell, substituting the downloaded filename as needed.
 
 ```text
-7f5c4192ed988fe271e280a28c46b3724b58ee6dd49026c3e78cd45e72598475  dist/handy-adaptive-marinara.zip
+cd991fac6d3e6219b05694b4d6e104d43be45c3dcd369c9192b4540389083677  dist/handy-adaptive-marinara.zip
 452b927be4ca40d0da11fb040c033e625e38f6cad08987dbebcd1cde49680b80  dist/handy-adaptive-trainer.zip
-83a3dc0d01a95abd5bf5c04aa7780e4d803bf8ef0b44314e5750e03e6c6f71cc  dist/handy-adaptive-v0.25.0.zip
+f697632886e0c4fa09f294b11d19e4569784e970016db002cfdf02046fa66859  dist/handy-adaptive-v0.25.0.zip
 ```
 
 For an extension update, import the new archive, approve it and reload the tab. For an existing Unraid installation, the earlier update command is `sh /mnt/user/appdata/handy-trainer/install.sh` if that is the configured path. Do not run deployment commands without separate authorization.

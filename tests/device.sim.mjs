@@ -1431,6 +1431,37 @@ for (const [text, want] of [["I'm so close...", 'close'], ["I'm close to the doo
         check('a Handy that ignores positions is spotted, with the firmware 4 advice', st.H.calib.problem === 'stuck' && st.H.calib.v3() === false);
         const st3 = await run({ fw: '4.0.12', quirk: 'stuck', settings: { appId: 'app-123' } });
         check('firmware 4 with an Application ID: calibration uses API v3 automatically, and works', st3.H.calib.v3() && st3.H.calib.problem === null && Math.abs(st3.devPos() - 20) < 2 && st3.dev.calls.some((c) => c.v3 && c.path === '/hdsp/xpt'), `pos ${st3.devPos().toFixed(1)}`);
+        const buffered = await run({ fw: '4.0.12', settings: v3 });
+        const moves = buffered.dev.calls.filter(c => c.v3 && c.path === '/hdsp/xpt').map(c => c.body.xp);
+        check('buffered calibration: fractional feedback tracks ten-point jogs without a false warning',
+            buffered.H.calib.problem === null && moves.join() === '0.5,0.4,0.3,0.2' &&
+            buffered.H.calib.seen.every(s => Math.abs(s.cmd - s.rep) < 0.01) && buffered.H.calib.seen.length === 4);
+        const reverse3 = await run({ settings: v3, quirk: 'reversed' });
+        check('v3 fractional feedback still detects reversed motion', reverse3.H.calib.problem === 'reversed');
+        const silent3 = await run({ settings: v3, reportsPosition: false });
+        check('missing v3 feedback stays unknown', !silent3.H.calib.seen.length && silent3.H.calib.problem === null);
+        const { calib, api3 } = buffered.H;
+        const sample = async (cmd, data) => {
+            api3.call = async (method, path) => {
+                if (method !== 'GET' || path !== '/slider/state') throw new Error('unexpected calibration request');
+                return data;
+            };
+            await calib.checkMove(cmd);
+        };
+        for (const cmd of [30, 40]) await sample(cmd, {position: 0.2});
+        check('v3 feedback that stays fixed over two moves still warns', calib.problem === 'stuck');
+        for (const cmd of [50, 60]) await sample(cmd, {position: cmd / 100});
+        check('following two moves again clears the warning', calib.problem === null);
+        await sample(70, {position: null, position_absolute: 0.6});
+        check('absolute feedback below one mm stays in mm and starts a separate comparison', calib.seen.length === 1 && calib.seen[0].rep === 0.6);
+        for (const cmd of [80, 90]) await sample(cmd, {position_absolute: 0.6});
+        check('v3 absolute-only feedback still detects a stall', calib.problem === 'stuck');
+        for (const cmd of [90, 100]) await sample(cmd, {pos: String(cmd / 100)});
+        await sample(0, {position: 0, position_absolute: 0});
+        check('v3 relative aliases and both endpoints retain their scale', calib.seen.map(s => s.rep).join() === '90,100,0' && calib.problem === null);
+        for (const cmd of [50, 40, 30]) await sample(cmd, {position: cmd});
+        await sample(20, {position: ' ', pos: false, position_absolute: null});
+        check('already scaled values are preserved and invalid reports are ignored', calib.seen.map(s => s.rep).join() === '50,40,30' && calib.problem === null);
         const nr = await run({ quirk: 'reversed', reportsPosition: false });
         check('a Handy that does not report its position: no false alarm (the manual Flip is still offered)', nr.H.calib.problem === null);
     }

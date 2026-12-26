@@ -25,7 +25,7 @@ Full page access means the code runs with the same access as Marinara's own page
 
 ## Step 2. Import the extension
 
-1. Download [Handy Adaptive for Marinara](https://github.com/RyuNinja00/handy-adaptive/blob/main/dist/handy-adaptive-marinara.zip) from this repository. (On GitHub, open the file and click the download button.)
+1. Download [Handy Adaptive for Marinara](../dist/handy-adaptive-marinara.zip) from this repository. (On GitHub, open the file and click the download button.)
 2. In Marinara, open **Settings → Addons**. Under **External Extensions**, choose **Import Extension File** and pick the zip.
 3. Open the new **Handy Adaptive** draft. It starts disabled. Check:
    - **Requested access** shows **Full page access**, and
@@ -87,6 +87,10 @@ Also:
 - With search links enabled, video and picture searches appear as clickable links on the originating reply. The extension saves these links in swipe metadata and renders them on reload. A viewing game can also use its scene tag to build the video search.
 - Her voice and the heart-rate sensor work in Marinara as well. The sensor needs Chrome or Edge, with Marinara opened on `localhost` (or https).
 
+## Calibration in 0.24.1
+
+With Buffered streaming, a working slider could trigger the stuck warning on older builds. The extension now converts fractional API v3 feedback to percentages before checking movement. Keep your Application ID and existing calibration. If motion is unexpected or the warning persists, use **STOP / cancel** and check for other active controllers before retrying. You can [update in place](#updating) without changing the trainer.
+
 ## What changes in 0.24.0
 
 After importing the new extension, reload the tab and check the library summary. A missing category is reported and the command is skipped. **Not this** rates motion. **Less of this act** changes the optional predictive summary. **Less of this scene** rates the active visual focus. Review the summary in settings. Disable the main instructions switch to suppress the whole Handy prompt.
@@ -117,7 +121,7 @@ Handy works on its own, with the Chroma browser client, or alongside its Docker 
 
 ## Updating
 
-1. Back up your saved settings and download the [Marinara ZIP](https://github.com/RyuNinja00/handy-adaptive/blob/main/dist/handy-adaptive-marinara.zip). Use this ZIP directly. The trainer and full SillyTavern archives serve different purposes.
+1. Back up your saved settings and download the [Marinara ZIP](../dist/handy-adaptive-marinara.zip). Use this ZIP directly. The trainer and full SillyTavern archives serve different purposes.
 2. **Settings → Addons → Import Extension File** and pick it. Marinara recognizes the same name and asks to update it.
 3. Any code change disables the extension until you approve the new fingerprint. Choose **Review and Run** again and reload all open Marinara tabs. Confirm that only one Handy Adaptive copy is enabled.
 

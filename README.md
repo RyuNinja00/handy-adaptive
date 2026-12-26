@@ -20,6 +20,8 @@ Extract the ZIP, start LM Studio with a vision model on port 1234 and double-cli
 
 This development build keeps the standard export available for comparison with [0.23.1](https://github.com/RyuNinja00/handy-adaptive/tree/af05ceb9a75b396aab9b6dd2c28b8efa555058a7). Use a separate installation and a copy of your cache. Select your media folder before review or refinement. Open [the behavior notes](docs/BEHAVIOR.md) for the comparison protocol and rollback steps.
 
+**0.24.1 calibration fix.** Older builds could show a stuck-slider warning after two successful jogs on API v3. [Update the Marinara extension in place](docs/MARINARA.md#updating). Keep your Application ID, transport and saved setups. No trainer update or retraining is needed.
+
 **Playback changes.** Act names must match a library entry after normalizing spaces, case and hyphens. The starter set includes an independent estimated `reverse_cowgirl` profile. Imported libraries replace that set. The panel warns when a request is missing and leaves playback unchanged. Use Stop to end existing motion.
 
 **Feedback changes.** Not this rates the current motion. Less of this act toggles a request for fewer appearances in the predictive summary. Less of this scene separately rates the active visual focus. The summary has its own checkbox and preview in settings. Pacing is still optional.

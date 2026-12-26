@@ -153,6 +153,16 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/personal-extensions/ext1/page-runtime.js') { res.writeHead(200, { 'Content-Type': 'application/javascript' }); return res.end(pageRuntime); }
     if (p === '/api/personal-extensions/ext1/page-style.css') { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(css); }
     if (p === '/api/personal-extensions/ext1/storage') { if (m === 'PATCH') Object.assign(state.storage, body); return json(200, { value: state.storage }); }
+    if (p.startsWith('/handy/v3/')) {
+        const sub = p.slice('/handy/v3'.length);
+        state.handy.push({ method: m, path: sub, body, v3: true });
+        if (!req.headers['x-api-key']) return json(401, { error: { message: 'Missing Application ID' } });
+        if (sub === '/mode2') return json(200, handyCmd('/mode', body));
+        if (sub === '/hdsp/xpt') return json(200, handyCmd(sub, { position: body.xp * 100, duration: body.t }));
+        if (sub === '/slider/state') return json(200, { result: { position: devPos() / 100, position_absolute: devPos() * 1.1 } });
+        if (sub === '/slider/stroke' || sub === '/hsp/stop') return json(200, { result: {} });
+        return json(400, { error: { message: 'Unexpected v3 request: ' + sub } });
+    }
     if (p.startsWith('/handy/v2/')) {
         const sub = p.slice('/handy/v2'.length);
         state.handy.push({ method: m, path: sub, body, key: req.headers['x-connection-key'] });
@@ -304,7 +314,7 @@ const comfyServer = http.createServer(async (req, res) => {
 await new Promise((r) => comfyServer.listen(0, '127.0.0.1', r));
 const comfyBase = `http://127.0.0.1:${comfyServer.address().port}`;
 // a returning user: key set, calibrated, session question off for the scripted part
-state.storage.settings = { connectionKey: 'KEY123', apiBase: `${base}/handy/v2`, veniceBase: `${base}/venice`, calibration: { base: 10, tip: 90, at: 'x' }, sessionCheck: false, readWpm: 0 };
+state.storage.settings = { connectionKey: 'KEY123', apiBase: `${base}/handy/v2`, apiV3Base: `${base}/handy/v3`, veniceBase: `${base}/venice`, calibration: { base: 10, tip: 90, at: 'x' }, sessionCheck: false, readWpm: 0 };
 
 const browser = await chromium.launch();
 const pg = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
@@ -732,6 +742,41 @@ try {
         await pg.evaluate(() => { const H = window.handyAdaptive; H.api.fwMajor = null; H.api.scale = null; });
         await pg.click('#handy_settings_btn'); await pg.selectOption('#handy_pos_scale', 'percent'); await pg.selectOption('#handy_pos_scale', 'auto'); await pg.click('#handy-st-settings .handy-st-close');
         await pg.evaluate(() => { window.handyAdaptive.api.scale = 'percent'; });   // the next steps use a firmware 3 Handy again
+    });
+    await step('buffered calibration accepts fractional v3 reports and warns if the slider stops responding', async () => {
+        dev.fw = '4.0.12';
+        if (await pg.isVisible('#handy_resume')) await pg.click('#handy_resume');
+        await pg.click('#handy_settings_btn');
+        await pg.fill('#handy_appid', 'offline-test');
+        await pg.selectOption('#handy_transport', 'hsp');
+        await pg.click('#handy-st-settings .handy-st-close');
+        const first = handyAt();
+        await pg.click('#handy_calib_btn');
+        await pg.click('#handy_calib_next');
+        await waitFor(jogVisible, 'v3 calibration started', 10000);
+        await settle();
+        assert.deepEqual([await clickJog(-10), await clickJog(-10)], [-10, -10]);
+        assert.equal(state.handy.slice(first).filter(c => c.v3 && c.path === '/slider/state').length, 3);
+        assert.equal(await pg.isVisible('#handy_calib_warn'), false);
+        dev.quirk = 'stuck';
+        for (let i = 0; i < 3; i++) {
+            await pg.click('#handy_calib [data-jog="-10"]');
+            await waitFor(async () => !(await calib()).moving, 'v3 move finished');
+        }
+        assert.ok(await pg.isVisible('#handy_calib_warn'));
+        assert.match(await pg.textContent('#handy_calib_warn'), /isn't moving/);
+        dev.quirk = null;
+        await clickJog(-10);
+        await clickJog(10);
+        assert.equal(await pg.isVisible('#handy_calib_warn'), false, 'tracking resumed');
+        await pg.click('#handy_calib_cancel');
+        await waitFor(async () => !(await calib()).active, 'v3 calibration closed');
+        dev.fw = '3.2.3';
+        await pg.evaluate(() => { window.handyAdaptive.api.fwMajor = null; });
+        await pg.click('#handy_settings_btn');
+        await pg.selectOption('#handy_transport', 'hdsp');
+        await pg.fill('#handy_appid', '');
+        await pg.click('#handy-st-settings .handy-st-close');
     });
     await step('every game plays through Marinara: instructions reach the AI, tags drive the device, endings work', async () => {
         if (await pg.isVisible('#handy_resume')) await pg.click('#handy_resume');

@@ -94,7 +94,11 @@ export async function boot({ repo = ROOT, rtt = 150, jitter = 0.25, devMax = 1e9
         if (path === '/connected') return { result: { connected: true } };
         if (path === '/mode2') { if (body.mode !== dev.mode) halt(); dev.mode = body.mode; return { result: { mode: dev.mode } }; }
         if (path === '/slider/stroke') { dev.stroke = body; return { result: body }; }
-        if (path === '/slider/state') return { result: { position: devPos() } };
+        if (path === '/slider/state') {
+            if (!reportsPosition) return { error: { message: 'unknown /slider/state' } };
+            // v3 relative position is a fraction. Only the absolute field is in millimeters.
+            return { result: { position: devPos() / 100, position_absolute: devPos() * 1.1 } };
+        }
         if (path === '/hdsp/xpt') {
             if (dev.mode !== 2) { dev.cmds.push({ t: vnow, rejected: true, body }); return { error: { message: 'device not in HDSP mode' } }; }
             return handle('PUT', '/hdsp/xpt', { position: body.xp * 100, duration: body.t, viaV3: true });

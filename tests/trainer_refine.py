@@ -62,6 +62,51 @@ class Refinement(unittest.TestCase):
         with redirect_stdout(io.StringIO()), patch.object(t,"chat",side_effect=AssertionError):
             return refine.run(t,self.root,self.out,self.mem,lambda *args:None)
 
+    def test_false_positive_repro_both_refiners(self):
+        for label in ("titjob", "deepthroat", "blowjob", "cowgirl", "reverse_cowgirl", "doggy"):
+            with self.subTest(label=label), patch.object(sys.modules[__name__], "A", label):
+                self.teach()
+                target = self.target()
+                data = json.loads(target.read_text())
+                data["windows"] = data["windows"][:2]
+                for w in data["windows"]:
+                    w["vlm"].update(invalid=False, contacts=[t.CONTACTS[label]]*4,
+                        reason="conflicting postures in focused frames" if label != "titjob" else "")
+                target.write_text(json.dumps(data))
+                for mode in (False, True):
+                    with redirect_stdout(io.StringIO()):
+                        r = refine.run(t,self.root,self.out,self.mem,lambda *args:None,adaptive=mode)
+                    self.assertIn(label, r["eligible"])
+                    self.assertEqual(r["decisions"], [])
+                    self.assertTrue(any(item["label"] == label for item in r["blocked"]))
+                    out = json.loads(self.out.read_text())
+                    self.assertNotIn("blocked", out["refinement"])
+                    self.assertFalse(any(m["id"].startswith("new@0~auto-")
+                                         for m in out["acts"][label]["motifs"]))
+
+    def test_refine_and_learn_use_relocated_pair(self):
+        from trainer_media import make_script
+        from unittest.mock import Mock
+        video = self.root/"original.mp4"
+        video.write_bytes(b"clip")
+        key = visual.media_id(video)
+        folder = self.root/"share"
+        folder.mkdir()
+        moved = video.rename(folder/video.name)
+        fp = make_script(moved.with_suffix(".funscript"))
+        data = dict(video=str(video), visual_id=key, fingerprint=fp, windows=[window(0,A,B)])
+        (self.root/"old.analysis.json").write_text(json.dumps(data))
+        extract = Mock(return_value=16)
+        with redirect_stdout(io.StringIO()):
+            r = refine.run(t,self.root,self.out,self.mem,lambda *args:None,extract,training_dir=folder)
+        self.assertEqual(r["examples"],1)
+        self.assertEqual(extract.call_args.args[0],str(moved))
+        self.assertEqual(self.mem.features(key)[0,300],16)
+        data["windows"].append(window(3,B,B))
+        self.mem.fit([data],extract,resolver=lambda d:t.resolve_media(d,folder)[0])
+        self.assertEqual(self.mem.features(key)[300,600],16)
+        self.mem.fit([data],extract,resolver=Mock(side_effect=AssertionError("unneeded network read")))
+
     def test_learning_and_rollback(self):
         self.teach()
         target=self.target()

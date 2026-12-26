@@ -58,7 +58,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.23.1</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.24.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>New videos? Start with step 1. Saved reviews? Go straight to step 4. Keep the launcher open.</p>
@@ -189,8 +189,14 @@ function learning(busy){
       $("audit").textContent=(c.bridged||0)+" short gaps filled. "+(a.tested?
         "On "+a.tested+" checked examples from videos excluded from both training and threshold selection, visual rules alone changed "+a.changed+" decisions. Correct before and after · "+a.before+" → "+a.after+". Fixed "+a.gained+" · lost "+a.lost+" · unresolved "+a.unresolved+".":
         "A separate accuracy comparison needs four distinct checked sources and usable original predictions. No accuracy estimate yet.");
+      for(const [label,m] of Object.entries(a.per_label||{})){
+        const pct=n=>n?Math.round(100*m.correct/n)+"%":"—";
+        const row=document.createElement("div");
+        row.textContent=label+" · precision "+pct(m.predicted)+" ("+m.correct+"/"+m.predicted+") · recall "+pct(m.actual)+" ("+m.correct+"/"+m.actual+")";
+        $("audit").append(row);
+      }
       const sparse=Object.entries(report.support).filter(([name,n])=>n<3).sort((a,b)=>a[1]-b[1]);
-      if(sparse.length)$("audit").textContent+=" For more coverage, check these labels in other videos · "+sparse.slice(0,4).map(([name,n])=>name+" ("+n+"/3 sources)").join(", ")+".";
+      if(sparse.length)$("audit").append(" For more coverage, check these labels in other videos · "+sparse.slice(0,4).map(([name,n])=>name+" ("+n+"/3 sources)").join(", ")+".");
       $("taskCount").textContent="Suggested checks · "+report.queue.length;
       $("tasks").hidden=!report.queue.length;
       $("queue").replaceChildren();
@@ -212,6 +218,10 @@ function learning(busy){
       "More examples needed. Check at least two different labels across several unrelated videos. ")+
       (report.eligible.length?report.eligible.length+" labels qualified. ":"No cross-video rules qualified yet. Saved consensus still applies. ")+
       (c.deferred||0)+" strong disagreements left unchanged. "+(c.missing?c.missing+" missing features. Reconnect the original videos and refine again.":"");
+    for(const [reason,n] of Object.entries(c)){
+      if(/^(media_|activity_change|chest_|depth_|position_|contact_|specialist_|invalid_)/.test(reason))
+        $("coverage").append(" · "+reason.replaceAll("_"," ")+" "+n);
+    }
     $("rules").replaceChildren();
     for(const [label,r] of Object.entries(report.labels)){
       const line=document.createElement("p");line.className="small";
@@ -269,13 +279,13 @@ function render(){
   const v=state.video;
   $("videoDetail").hidden=!v;
   if(v){
-    $("intervals").textContent=v.done+" / "+v.total+" intervals complete  ·  "+state.percent+"%";
+    $("intervals").textContent=v.done+" / "+v.total+" intervals complete  ·  "+state.percent+"%  ·  "+v.analyzed+" analyzed  ·  "+v.extra+" second checks";
     $("timing").textContent=v.at+" of "+v.last;
     const age=state.stage_age;
     $("phase").textContent=v.stage+"  ·  "+duration(age)+" in this step";
     $("phase").className=age>=90?"small warning":"small";
-    const left=v.done===v.total?"Finished":v.eta==null?"Estimating after 3 new intervals":"~"+duration(Math.max(1,v.eta-v.in_slice-age))+" left in this video";
-    $("speed").textContent=(v.seconds!=null?v.seconds+"s per new interval  ·  ":"")+left;
+    const left=v.done===v.total?"Finished":v.eta==null?"Estimating after 3 intervals":"~"+duration(Math.max(1,v.eta-v.in_slice-age))+" left in this video";
+    $("speed").textContent=(v.seconds!=null?v.seconds+"s per interval  ·  ":"")+left;
   }
   $("result").hidden=!state.output;
   $("path").textContent=state.output?"Last library  ·  "+state.output:"";
@@ -387,7 +397,14 @@ $("browse").onclick=async()=>{
   catch(e){warn(e)}finally{render()}
 };
 $("show").onclick=()=>request("show").catch(warn);
-$("review").onclick=()=>window.open("/","_blank","noopener");
+$("review").onclick=async()=>{
+  const tab=window.open("about:blank","_blank");
+  if(tab)tab.opener=null;
+  try{await request("review-folder",{folder:$("folder").value})}
+  catch(e){folderNote(e.message,"warning")}
+  if(tab)tab.location.replace("/");
+  else warn("Allow a new tab for Review labels and try again.");
+};
 $("quit").onclick=async()=>{
   try{await request("quit");$("app").innerHTML="<h1>Trainer closed</h1><p>You can close this tab.</p>";$("quit").hidden=true}
   catch(e){warn(e)}

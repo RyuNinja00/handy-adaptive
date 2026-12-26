@@ -31,7 +31,7 @@ const CACHE_MS = 15 * 60 * 1000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const cache = new Map();
 const lastImageByQuery = new Map();
-const blocked = /\b(?:teen|underage|minor|child|kid|schoolgirl|rape|incest|voyeur|hidden|leaked)\b/i;
+const blocked = /\b(?:teens?|teenage\w*|underage\w*|minors?|kids?|child\w*|preteen\w*|school(?:girl|boy)s?|loli\w*|shota\w*|(?:young|little)\s+(?:girl|boy|daughter|son)s?|1[0-7]|(?:[1-9]|1[0-7])[\s-]*(?:yo|years?[\s-]*old)|hidden[\s-]*cam(?:era)?s?|spycam\w*|upskirt\w*|leaked|stolen|revenge porn|drunk|passed out|asleep|unconscious|forced|rape|raped|raping|non[\s-]?con\w*|abuse)\b/i;
 
 function safeQuery(value) {
   const query = String(value || '').replace(/[^\p{L}\p{N}\s'-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);

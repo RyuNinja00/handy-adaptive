@@ -87,6 +87,12 @@ Also:
 - With search links enabled, video and picture searches appear as clickable links on the originating reply. The extension saves these links in swipe metadata and renders them on reload. A viewing game can also use its scene tag to build the video search.
 - Her voice and the heart-rate sensor work in Marinara as well. The sensor needs Chrome or Edge, with Marinara opened on `localhost` (or https).
 
+## What changes in 0.24.0
+
+After importing the new extension, reload the tab and check the library summary. A missing category is reported and the command is skipped. **Not this** rates motion. **Less of this act** changes the optional predictive summary. **Less of this scene** rates the active visual focus. Review the summary in settings. Disable the main instructions switch to suppress the whole Handy prompt.
+
+If the pre-reply chat history cannot be read, Handy warns you and skips commands for that reply to avoid replaying earlier instructions. When using direct Venice editing, fallback to your configured new-image connection requires a separate opt-in and only applies to billing, rate-limit and server errors. Explicitly named fictional adult speakers can now appear in pictures.
+
 ## Pictures she sends
 
 In Marinara the games can show you pictures drawn by your own Marinara image connection. They're saved in the chat's **Gallery** and attached under her message. See **Pictures she sends** in Part 12 of the [User Guide](USER_GUIDE.md) for setup (including a second, image-editing connection that keeps a woman you ❤ looking the same, or **Venice directly**, which sends her ❤ picture to Venice's own editing API because Marinara's Venice service sends none).

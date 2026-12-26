@@ -1,5 +1,31 @@
 # Behavior review
 
+## 0.24.0 development comparison
+
+Base [af05ceb](https://github.com/RyuNinja00/handy-adaptive/commit/af05ceb9a75b396aab9b6dd2c28b8efa555058a7). Install the development build separately and use a copy of the cache. No data is migrated in bulk. The existing provider, prompts, built-in labels, specialist weights, stop commands, speed and stroke limits are unchanged.
+
+### Trainer
+
+- New analyses and active retries store a path-independent content sample (size plus five evenly distributed 64 KiB blocks, or the full contents for small files). A change outside those samples can go undetected. Older path-bound visual IDs use the saved path with the candidate’s metadata. Legacy IDs cannot establish byte identity. An old record without any media ID can only be matched after a move by name and script. Keep the originals.
+- A selected folder reaches review, benchmark, learning, retry and refinement. Moves require a matching script. Ambiguous copies stay unresolved. The original visual ID remains the cache key. A moved copy that also changed its timestamp requires a previously saved sample or a new analysis in a separate cache. Selecting a folder for review does not change every saved path.
+- Review can show a proposed label for a single gap between matching checked or high-confidence neighbors. Suggestions cannot teach other rows. Manually checking and saving remains the only way they become training data.
+- Both refinement modes check proposed labels against contact, the specialist and relevant focused evidence before export. An unsupported proposal leaves the original row in place. Explicit manual labels win. Failed proposals appear in the local `blocked` list, outside the exported report. This can reduce apparent coverage. The adaptive diagnostic reports per-label precision and recall for the visual rules, before final evidence checks or gap filling.
+- Adaptive gap filling may use oral subtypes only with matching contact, adequate focused evidence, two neighboring human checks, strong specialist support and close descriptors. Deep labels also need the saved low-point or hold evidence. Automatic consensus can request a second read on an even contact split. Retrying remaining unknowns can preserve a broad oral label on two strong compatible reads. Versioned retry keys allow one fresh retry for previously attempted unknowns. Neither recovery assigns a specific depth from the script alone.
+- The progress bar counts completed intervals. Additional consensus reads have a separate counter. The estimate includes cache hits and idle intervals. The `auto` failure limit defaults to three and can be changed or disabled. Invalid results remain retryable.
+
+### Extension
+
+- Act resolution normalizes case, spaces and hyphens and requires an exact key. Missing acts and blends warn and skip the command, leaving an already running motion unchanged. Stop retains priority. The separate reverse starter is an estimate. A custom library replaces the starters.
+- Not this affects movement examples. Less of this act toggles a summary preference. Less of this scene targets the active visual focus. Historical ratings are preserved. The new summary setting defaults on for compatibility and can be switched off independently of pacing. The main instruction switch still controls all Handy prompt injection.
+- Search and picture paths retain ordinary descriptors and fictional relationship words. Flagged queries are skipped in full. A named fictional adult speaker may be a picture subject. The previous 25-year floor is removed. Adult, consent, real-person and message ownership checks remain. No search or picture handling is used in frame classification.
+- Failed chat snapshots produce a warning. Venice fallback to the configured new-image connection is opt-in for HTTP 402, 429 or 5xx. That fallback sends the written prompt without the reference. Provider rejections and unavailable snapshots are never treated as successful actions.
+
+### Validation and rollback
+
+The prior preservation check passed before editing. Four entries changed intentionally, covering the extension UI and feedback (`index.js`), matching and starter profiles (`synth.js`), host adapter (`marinara/st-compat.js`) and cache resolution (`trainer/visual.py`). The other 23 entries remain unchanged. Run `npm test` and `python scripts/package-release.py --check`. Test coverage includes false-positive reproductions, manual precedence, stale identities, mixed contact, cache hits, switched folders, browser review, exact playback and provider simulation.
+
+For an A/B check, freeze the same copied cache and settings. Build standard first, then consensus. Save adaptive results separately. Compare accepted errors, missed cases and unresolved time by class on separate checked sources. More exported time alone cannot establish higher accuracy. Reinstall the base archives, restore the untouched cache and import the previous motion library to roll back. Revert the extension separately if comparing only the trainer.
+
 ## Baseline 8d3f3cc • 0.20.1
 The preservation suite pins the extension, device controls, specialist, hybrid rules and the original trainer prompts, schema, acceptance and request functions. It exercises real parser and export paths using synthetic data. The release check independently compares shipped files with source. A changed lock requires a review of the exact diff and explicit owner approval. This is a regression alarm, not a permissions mechanism. Branch protection and required reviewers are repository settings.
 

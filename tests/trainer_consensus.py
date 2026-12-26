@@ -96,6 +96,29 @@ class Consensus(unittest.TestCase):
             self.assertEqual(model.call_count,1)
             self.assertEqual(save.call_count,1)
 
+    def test_retry_requires_two_distinct_supported_reads(self):
+        w=window("mixed")
+        answer=dict(w["vlm"],contacts=["mouth","mouth","both","mouth"])
+        self.assertEqual(t.retry_agreement(w,answer)["act"],"oral_unspecified")
+        self.assertEqual(w["act"],"unknown")
+        for bad in (dict(contacts=["mouth"]*3+["hand"]), dict(invalid=True),
+                    dict(reason="action changes within window"), dict(frame_count=3)):
+            self.assertEqual(t.retry_agreement(w,dict(answer,**bad))["act"],"unknown")
+        w["vlm"]["contacts"]=["mouth","hand"]*2
+        self.assertTrue(t.consensus_route(w)[2])
+        self.assertIsNone(t.consensus_decision(w))
+        self.assertEqual(t.retry_agreement(w,answer)["act"],"unknown")
+
+    def test_cached_recheck_time_and_failed_frame_count(self):
+        args=options()
+        p=args.progress=desktop.VideoProgress(1,1,"file.mp4")
+        with patch.object(desktop,"emit") as emit, patch.object(t,"grab_many",return_value=[]):
+            p.begin(1,1,0,3,3)
+            self.assertFalse(t.check_consensus(args,"fixture",window("mixed")))
+            p.complete(False)
+            final=emit.call_args.kwargs["video"]
+            self.assertEqual((final["done"], final["analyzed"], final["extra"]), (1,1,1))
+
     def test_disagreement_and_invalid_second_read(self):
         for reply in ['{}', '{"changed":false}', json.dumps(dict(contacts=["both"]*4,changed=True)),
                       json.dumps(dict(contacts=["other"]*4,changed=False))]:

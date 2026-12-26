@@ -106,7 +106,7 @@
       <span class="hint" id="counts"></span>
     </div>
     <div class="rowsbar"><label><input type="checkbox" id="unknownOnly"> Unknown only</label>
-      <label><input type="checkbox" id="broadOnly"> <span id="nBroad">Broad suggestions</span></label>
+      <label><input type="checkbox" id="broadOnly"> <span id="nBroad">Broad & context suggestions</span></label>
       <details id="breakdown"><summary id="nUnknown"></summary><div id="reasons" class="hint"></div></details>
     </div>
     <div id="rows"></div>
@@ -147,7 +147,7 @@ async function loadList(selectId) {
   list = await api('/api/videos');
   const sel = $('#videos');
   if (!list.length) { $('#main').innerHTML = '<div class="empty card">No trained videos yet. Run the trainer first.</div>'; return; }
-  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.reviewed ? ' ✓' : ''}${!v.video ? ' (video unavailable)' : ''}${v.unsure ? ` · ${v.unsure} unsure` : ''}${!v.complete ? ' · unfinished' : ''}</option>`).join('');
+  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.reviewed ? ' ✓' : ''}${!v.video ? ' ('+esc(v.mediaStatus || 'video unavailable')+')' : ''}${v.unsure ? ` · ${v.unsure} unsure` : ''}${!v.complete ? ' · unfinished' : ''}</option>`).join('');
   sel.value = selectId && list.some((v) => v.id === selectId) ? selectId : list[0].id;
   await loadVideo(sel.value);
 }
@@ -167,7 +167,7 @@ function setupMedia() {
   const stage = $('#stage'); stage.innerHTML = ''; clearInterval(frameTimer); media = null; frameT = 0;
   if (!data.video) {
     mode = 'none';
-    stage.innerHTML = '<div id="nomedia">The video is unavailable. Check whether it has been deleted, moved or disconnected.<br>You can still correct its labels using the notes and the stroke timeline.</div>';
+    stage.innerHTML = '<div id="nomedia">'+esc(data.mediaError || 'The video is unavailable.')+'<br>You can still correct its labels using the notes and the stroke timeline.</div>';
     return;
   }
   mode = 'video';
@@ -273,7 +273,7 @@ function renderRows() {
     (info.missing?info.missing+" need frames. Use Refine from saved labels on the trainer page.":"Review a suggestion before using it. Only checked rows teach the model."):"";
   const box = $('#rows'), hideIdle = $('#hideidle').checked, attnFirst = $('#attnfirst').checked;
   const unresolved = rows.filter(r => r.act === 'unknown');
-  $('#nBroad').textContent = 'Broad suggestions (' + unresolved.filter(r=>r.broad && !r.checked).length + ')';
+  $('#nBroad').textContent = 'Broad & context suggestions (' + unresolved.filter(r=>r.broad && !r.checked).length + ')';
   const reasons = new Map();
   for (const r of unresolved) {
     const reason = r.unknownReason || 'No recorded reason';

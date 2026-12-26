@@ -1,4 +1,4 @@
-# Handy Adaptive (SillyTavern + Marinara Engine) v0.23.1
+# Handy Adaptive (SillyTavern + Marinara Engine) v0.24.0
 
 The AI describes **what** is happening in the scene, the extension improvises **how** the device moves using motion learned from your hand-scripted videos, and your live feedback tunes it to your taste over time.
 
@@ -16,10 +16,14 @@ Extract the ZIP, start LM Studio with a vision model on port 1234 and double-cli
 
 ## Install or update
 
-Version 0.23.1 packages the predictive learning and Marinara updates with revised setup instructions. If you already installed the builds from [#41](https://github.com/RyuNinja00/handy-adaptive/pull/41), the runtime behavior is unchanged. Older 0.23.0 downloads can predate those fixes.
+This development build keeps the standard export available for comparison with [0.23.1](https://github.com/RyuNinja00/handy-adaptive/tree/af05ceb9a75b396aab9b6dd2c28b8efa555058a7). Use a separate installation and a copy of your cache. Select your media folder before review or refinement. Open [the behavior notes](docs/BEHAVIOR.md) for the comparison protocol and rollback steps.
+
+**Playback changes.** Act names must match a library entry after normalizing spaces, case and hyphens. The starter set includes an independent estimated `reverse_cowgirl` profile. Imported libraries replace that set. The panel warns when a request is missing and leaves playback unchanged. Use Stop to end existing motion.
+
+**Feedback changes.** Not this rates the current motion. Less of this act toggles a request for fewer appearances in the predictive summary. Less of this scene separately rates the active visual focus. The summary has its own checkbox and preview in settings. Pacing is still optional.
 
 - [Marinara extension](dist/handy-adaptive-marinara.zip) · [Marinara installation](docs/MARINARA.md)
-- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.23.1.zip) · [Complete user guide](docs/USER_GUIDE.md)
+- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.24.0.zip) · [Complete user guide](docs/USER_GUIDE.md)
 
 Using both extensions? Follow [Handy with Chroma Likeness](docs/MARINARA.md#using-handy-with-chroma-likeness). For Chroma Docker installations, pair client `4.5.1-server.40` with worker `0.13.2`. Handy runs in the browser. The optional [Handy trainer container](https://github.com/RyuNinja00/handy-adaptive/blob/main/docs/DOCKER.md) is separate.
 
@@ -128,7 +132,7 @@ STOP · Faster · Slower · Longer · Shorter · Tip · Base · Wilder · Smooth
 - **Session memory**: each character keeps short recaps of your sessions and can refer back to them.
 - **Games**: the *edging game* is a gooning session run by the character: dirty talk, porn scenes she picks (the Handy plays the same act), edge after edge, and she decides whether you're allowed, ruined or denied. *Porn roulette* switches to a new scene every few minutes, and you score by getting through each one without edging. *Goon trance* is a slow, hypnotic plateau where time on the edge is the score. *Mommy's stamina training* is a mommy roleplay with MILF porn and praise, working toward a stamina goal that grows with how long you last, and ending with a long, intense finish.
 - **More games**: *Fucktoy* (you pick what you use, degrading talk), *Daddy's girl* (adult taboo roleplay where praise makes her bolder and she must ask before making you cum), *Two-girl rivalry* (two girls compete to edge you), *Watch party*, *Cuckqueen* (she gets off on you enjoying other women and learns your type) and the *Panty game* (cuts, fabrics, colors, and a drawer that grows). Every game hides secrets, 32 in all. After each finish you rate how big it was, so she learns what makes you cum hardest.
-- **Video and picture suggestions**: she can add a link to Pornhub, xHamster or XVideos search results, or to PornPics picture results, for what she's describing. Queries are filtered to remove young-sounding and non-consent terms.
+- **Video and picture suggestions**: she can add a link to Pornhub, xHamster or XVideos search results, or to PornPics picture results, for what she's describing. Ordinary descriptions are preserved. Queries flagged for minors or nonconsent are skipped in full.
 - **Pictures she sends (Marinara)**: in the games she can show you pictures, drawn by your Marinara image connection (for example SpicyAPI's MiniMax H3) and attached under her message. Each woman keeps the same look all session. ❤ a picture and later pictures of her are drawn from it (by an editing connection, or by Venice's editing API directly), so she stays the same woman, and a cast member keeps that look in later games. Only ever invented adult women.
 - **Story mode, the cast, triggers, confessions, depth levels**: a surprise chain of three games; a recurring cast of invented women; trigger phrases that are learned and saved for the finish; confession questions that feed your taste; games that deepen as you play.
 - **Her voice and heart rate**: replies read aloud with a deep stroke on key words, and an optional Bluetooth heart-rate strap that drives the arousal meter and eases off before you edge.

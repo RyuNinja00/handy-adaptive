@@ -417,7 +417,10 @@ async function hookedFetch(input, init) {
         // the AI must see this turn's instructions (don't hold the reply up for long)
         try { await syncPrompt(); } catch (e) { console.warn('[Handy] prompt sync failed', e); }
         try { before = new Map((await recent(chatId)).map((m) => [m.id, m.content])); }
-        catch (e) { console.warn('[Handy] could not snapshot recent messages', e); }
+        catch (e) {
+            console.warn('[Handy] could not snapshot recent messages', e);
+            window.toastr?.warning?.('Handy skipped commands for this reply because chat history could not be verified.');
+        }
     } catch (e) { console.warn('[Handy]', e); }
     const res = await nativeFetch.call(window, input, init);
     // Without a snapshot even a saved reply may include earlier commands (Continue).
@@ -571,7 +574,7 @@ const venice = {
         } catch (e) { throw new Error(`couldn't reach Venice from this page (${e.message}): the network or the browser blocked it`); }
         if (!r.ok) {
             let m = ''; try { const j = await r.json(); m = [j.error, j.details && JSON.stringify(j.details)].filter(Boolean).join(' ').slice(0, 200); } catch { /* not json */ }
-            throw new Error(this.why(r.status, m));
+            throw Object.assign(new Error(this.why(r.status, m)), { status: r.status });
         }
         if (String(r.headers.get('x-venice-is-content-violation')) === 'true') throw new Error('Venice refused this edit (its content policy)');
         const blob = await r.blob();
@@ -843,7 +846,8 @@ const imageHost = {
                 const text = [prompt + comfy.anatomy, keep.length ? `Do not show: ${keep.join(', ')}.` : ''].filter(Boolean).join(' ');
                 return await venice.edit({ prompt: text, image, width, height });
             } catch (e) {
-                // she still gets a picture: drawn by the usual connection, from her look alone
+                // A different connection may be remote. Only send text after explicit opt-in.
+                if (!s.veniceTextFallback || !(e.status === 402 || e.status === 429 || e.status >= 500)) throw e;
                 console.warn('[Handy] Venice edit failed, drawing without the reference', e);
                 const out = s.imageConnection === LOCAL_COMFY ? await comfy.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, width, height }) : await this.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, references: [], width, height, chatId });
                 return { ...out, warning: `Venice editing failed (${e.message}), so this one was drawn without her ❤ picture.` };
@@ -946,8 +950,8 @@ const TEST_IMAGE_URL = 'https://placehold.co/640x360/png?text=Handy+Adaptive+Ima
 const imagePreviewSeen = new Set();
 let lastImagePreviewAt = 0;
 const IMAGE_PREVIEW_COOLDOWN = 45000;
-// same words the extension strips from picture/video search links: anything pointing at minors or non-consent
-const PICS_BLOCK = /\b(teens?|teenage\w*|tee?ny|underage\w*|minors?|young\w*|youth|little|tiny|kids?|child\w*|school\w*|students?|high ?school|barely|legal|loli\w*|shota\w*|babysitter\w*|daughter\w*|son|sister|brother|niece|nephew|incest\w*|family|virgin\w*|1[0-8]|eighteen|nineteen|years? old|hidden|spy\w*|voyeur\w*|upskirt\w*|creep\w*|leak\w*|stolen|revenge|drunk\w*|passed out|sleep\w*|asleep|unconscious|forc\w*|rap(e|ed|ing)|non ?con\w*|abus\w*|real (coworker|colleague|boss|neighbou?r)s?)\b/g;
+// Same whole-query check as search links and the standalone bridge.
+const PICS_BLOCK = /\b(?:teens?|teenage\w*|underage\w*|minors?|kids?|child\w*|preteen\w*|school(?:girl|boy)s?|loli\w*|shota\w*|(?:young|little)\s+(?:girl|boy|daughter|son)s?|1[0-7]|(?:[1-9]|1[0-7])[\s-]*(?:yo|years?[\s-]*old)|hidden[\s-]*cam(?:era)?s?|spycam\w*|upskirt\w*|leaked|stolen|revenge porn|drunk|passed out|asleep|unconscious|forced|rape|raped|raping|non[\s-]?con\w*|abuse)\b/i;
 const pictureQuery = (content) => {
     // Models sometimes emit <pics="query"/> instead of <handy pics="query"/>. Accept both.
     const source = String(content || '');
@@ -958,7 +962,8 @@ const pictureQuery = (content) => {
     for (const pattern of patterns) {
         for (const match of source.matchAll(pattern)) {
             const raw = pattern === patterns[1] ? match[2] : [...match[1].matchAll(/\bpics\s*=\s*(["'])(.*?)\1/gi)][0]?.[2] || '';
-            const cleaned = raw.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(PICS_BLOCK, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+            if (PICS_BLOCK.test(raw)) continue;
+            const cleaned = raw.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
             if (cleaned) return cleaned;
         }
     }

@@ -54,6 +54,7 @@ class Adaptive(unittest.TestCase):
     def test_nested_holdout(self):
         r=adaptive.audit(list(sample_set()),lambda:None)
         self.assertEqual((r["tested"],r["before"],r["after"],r["gained"],r["lost"]),(144,48,144,96,0))
+        self.assertEqual(r["per_label"][A],dict(actual=96, predicted=96, correct=96))
         # Only one source demonstrates an error: holding it out must eliminate that rule.
         few=[(s,y,x,old if s==0 else y,start) for s,y,x,old,start in sample_set()]
         self.assertEqual(adaptive.audit(few,lambda:None)["changed"],0)
@@ -69,6 +70,26 @@ class Adaptive(unittest.TestCase):
         rows.extend((1,A,B,i*12,.24) for i in range(10,200))
         rows.append((0,B,B,13,.24))
         self.assertFalse(adaptive.rules({A:rows})[A]["eligible"])
+
+    def test_context_and_subtype_evidence(self):
+        for label, family, token, contact in [
+                ("deepthroat","bj","near_base","mouth"), ("blowjob","bj","partial","mouth"),
+                ("reverse_cowgirl","cowgirl","astride_away","pelvic"),
+                ("cowgirl","cowgirl","astride_toward","pelvic"), ("doggy","doggy","rear_supported","pelvic")]:
+            rows = gap_rows()
+            cache = {visual.bounds(w):0 for w in rows}
+            rows[0]["act"] = rows[2]["act"] = label
+            h = dict(winner=family,votes=[family]*4,scores={family:.96},bj_support=4,
+                     depth=dict(strong=True),times=[3.1,4,5,5.9],observations=[token]*4)
+            rows[1]["vlm"].update(contacts=[contact]*4, hybrid=h)
+            self.assertEqual(adaptive.bridge(t,rows,1,cache)["label"],label)
+            self.assertEqual(t.context_suggestions(rows)[3,6]["label"],label)
+            h["observations"][0] = ("partial" if token=="near_base" else "near_base") if family=="bj" else "side_by_side"
+            self.assertIsNone(adaptive.bridge(t,rows,1,cache))
+            self.assertIn(t.context_suggestions(rows)[3,6]["label"], ("intercourse","oral_unspecified"))
+            rows[1]["vlm"]["reason"]="action changes within window"
+            self.assertFalse(t.context_suggestions(rows))
+            self.assertIsNone(adaptive.bridge(t,rows,1,cache))
 
     def test_short_gap_requires_two_checks(self):
         rows=gap_rows()

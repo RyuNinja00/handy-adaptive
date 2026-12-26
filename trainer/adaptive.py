@@ -98,7 +98,7 @@ def accept(p, scores, old):
 def audit(samples, check):
     """Nested group evaluation. The outer test videos never set their own thresholds."""
     sources = sorted({r[0] for r in samples})
-    counts = dict(tested=0, changed=0, gained=0, lost=0, before=0, after=0, unresolved=0)
+    counts = dict(tested=0, changed=0, gained=0, lost=0, before=0, after=0, unresolved=0, per_label={})
     if len(sources) < 4:
         return counts
     for i in range(4):
@@ -114,6 +114,11 @@ def audit(samples, check):
             check()
             p = head.predict(x)
             prediction = p["label"] if accept(p, scores, old) else old
+            for label in sorted({true, prediction} - {"unknown"}):
+                metric = counts["per_label"].setdefault(label, dict(actual=0, predicted=0, correct=0))
+                metric["actual"] += true == label
+                metric["predicted"] += prediction == label
+                metric["correct"] += true == prediction == label
             counts["tested"] += 1
             counts["changed"] += prediction != old
             counts["before"] += old == true
@@ -145,7 +150,7 @@ def bridge(t, rows, i, cached):
     if not t.unanimous_family(trace) or label not in hybrid.FAMILIES.get(trace["winner"], set()):
         return None
     # Fine depth and orientation disputes must not be settled by temporal proximity.
-    if label in hybrid.ORAL or label == "oral_manual":
+    if label == "oral_manual" or t.inference_conflict(w, label):
         return None
     if label in hybrid.POSES.values():
         observations = trace.get("observations", [])
@@ -194,7 +199,6 @@ class Adaptive(refine.Refiner):
             key = visual.bounds(w)
             x = cached.get(key)
             old = w["act"]
-            a = w.get("vlm") or {}
             if x is not None:
                 self.counts["scored"] += 1
             p = head.predict(x)
@@ -203,12 +207,12 @@ class Adaptive(refine.Refiner):
             gap = bridge(self.t, rows, i, cached)
             conflict = gap and p and p["label"] != gap["label"]
             choice = None
-            if not conflict and not a.get("invalid") and "change" not in str(a.get("reason","")).lower():
+            if not conflict:
                 if p and p["label"] not in self.t.IGNORE_DEFAULT and accept(p,self.report["labels"],old):
                     choice = dict(p, reason="Independent video matches" if old=="unknown" else "Validated correction pair")
                 elif gap:
                     choice = gap
-            if choice and choice["label"] == "titjob" and not self.t.supports(a.get("verification") or [], "between_breasts"):
+            if choice and self.blocked(path, w, choice["label"]):
                 choice = None
             if not choice:
                 if p:

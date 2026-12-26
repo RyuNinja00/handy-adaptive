@@ -1,4 +1,4 @@
-// Handy Adaptive v0.23.1 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
+// Handy Adaptive v0.24.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
 // (index.js, synth.js and charstyle.js unmodified + marinara/st-compat.js). Generated: do not edit.
 
 // ---- Marinara-managed timers: disabling the extension clears them all
@@ -432,7 +432,10 @@ async function hookedFetch(input, init) {
         // the AI must see this turn's instructions (don't hold the reply up for long)
         try { await syncPrompt(); } catch (e) { console.warn('[Handy] prompt sync failed', e); }
         try { before = new Map((await recent(chatId)).map((m) => [m.id, m.content])); }
-        catch (e) { console.warn('[Handy] could not snapshot recent messages', e); }
+        catch (e) {
+            console.warn('[Handy] could not snapshot recent messages', e);
+            window.toastr?.warning?.('Handy skipped commands for this reply because chat history could not be verified.');
+        }
     } catch (e) { console.warn('[Handy]', e); }
     const res = await nativeFetch.call(window, input, init);
     // Without a snapshot even a saved reply may include earlier commands (Continue).
@@ -586,7 +589,7 @@ const venice = {
         } catch (e) { throw new Error(`couldn't reach Venice from this page (${e.message}): the network or the browser blocked it`); }
         if (!r.ok) {
             let m = ''; try { const j = await r.json(); m = [j.error, j.details && JSON.stringify(j.details)].filter(Boolean).join(' ').slice(0, 200); } catch { /* not json */ }
-            throw new Error(this.why(r.status, m));
+            throw Object.assign(new Error(this.why(r.status, m)), { status: r.status });
         }
         if (String(r.headers.get('x-venice-is-content-violation')) === 'true') throw new Error('Venice refused this edit (its content policy)');
         const blob = await r.blob();
@@ -858,7 +861,8 @@ const imageHost = {
                 const text = [prompt + comfy.anatomy, keep.length ? `Do not show: ${keep.join(', ')}.` : ''].filter(Boolean).join(' ');
                 return await venice.edit({ prompt: text, image, width, height });
             } catch (e) {
-                // she still gets a picture: drawn by the usual connection, from her look alone
+                // A different connection may be remote. Only send text after explicit opt-in.
+                if (!s.veniceTextFallback || !(e.status === 402 || e.status === 429 || e.status >= 500)) throw e;
                 console.warn('[Handy] Venice edit failed, drawing without the reference', e);
                 const out = s.imageConnection === LOCAL_COMFY ? await comfy.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, width, height }) : await this.generate({ prompt: String(prompt).replace(REF_LINE, ''), negativePrompt, references: [], width, height, chatId });
                 return { ...out, warning: `Venice editing failed (${e.message}), so this one was drawn without her ❤ picture.` };
@@ -961,8 +965,8 @@ const TEST_IMAGE_URL = 'https://placehold.co/640x360/png?text=Handy+Adaptive+Ima
 const imagePreviewSeen = new Set();
 let lastImagePreviewAt = 0;
 const IMAGE_PREVIEW_COOLDOWN = 45000;
-// same words the extension strips from picture/video search links: anything pointing at minors or non-consent
-const PICS_BLOCK = /\b(teens?|teenage\w*|tee?ny|underage\w*|minors?|young\w*|youth|little|tiny|kids?|child\w*|school\w*|students?|high ?school|barely|legal|loli\w*|shota\w*|babysitter\w*|daughter\w*|son|sister|brother|niece|nephew|incest\w*|family|virgin\w*|1[0-8]|eighteen|nineteen|years? old|hidden|spy\w*|voyeur\w*|upskirt\w*|creep\w*|leak\w*|stolen|revenge|drunk\w*|passed out|sleep\w*|asleep|unconscious|forc\w*|rap(e|ed|ing)|non ?con\w*|abus\w*|real (coworker|colleague|boss|neighbou?r)s?)\b/g;
+// Same whole-query check as search links and the standalone bridge.
+const PICS_BLOCK = /\b(?:teens?|teenage\w*|underage\w*|minors?|kids?|child\w*|preteen\w*|school(?:girl|boy)s?|loli\w*|shota\w*|(?:young|little)\s+(?:girl|boy|daughter|son)s?|1[0-7]|(?:[1-9]|1[0-7])[\s-]*(?:yo|years?[\s-]*old)|hidden[\s-]*cam(?:era)?s?|spycam\w*|upskirt\w*|leaked|stolen|revenge porn|drunk|passed out|asleep|unconscious|forced|rape|raped|raping|non[\s-]?con\w*|abuse)\b/i;
 const pictureQuery = (content) => {
     // Models sometimes emit <pics="query"/> instead of <handy pics="query"/>. Accept both.
     const source = String(content || '');
@@ -973,7 +977,8 @@ const pictureQuery = (content) => {
     for (const pattern of patterns) {
         for (const match of source.matchAll(pattern)) {
             const raw = pattern === patterns[1] ? match[2] : [...match[1].matchAll(/\bpics\s*=\s*(["'])(.*?)\1/gi)][0]?.[2] || '';
-            const cleaned = raw.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(PICS_BLOCK, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+            if (PICS_BLOCK.test(raw)) continue;
+            const cleaned = raw.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
             if (cleaned) return cleaned;
         }
     }
@@ -1146,6 +1151,7 @@ const STARTER_LIBRARY = {
         blowjob:   { rate: s(1.4, 0.5), amp: s(45, 15), center: s(66, 10), irregularity: 0.32, asym: 1.15, pause_frac: 0.08, amp_std: 14, motion: 'moderate, medium strokes biased to the tip, organic rhythm, varying depth', description: '', motifs: [] },
         deepthroat:{ rate: s(0.8, 0.3), amp: s(80, 10), center: s(48, 8),  irregularity: 0.3, asym: 1.3, pause_frac: 0.2, amp_std: 10, motion: 'slow, full-length strokes with holds at the base', description: '', motifs: [] },
         cowgirl:   { rate: s(1.7, 0.6), amp: s(50, 15), center: s(45, 12), irregularity: 0.22, asym: 0.9, pause_frac: 0.04, amp_std: 12, motion: 'moderate, medium strokes lower in the range', description: '', motifs: [] },
+        reverse_cowgirl:   { rate: s(1.5, 0.5), amp: s(50, 15), center: s(50, 12), irregularity: 0.22, asym: 0.9, pause_frac: 0.04, amp_std: 12, motion: 'moderate, medium strokes around the middle (starter estimate)', description: '', motifs: [] },
         missionary:{ rate: s(1.8, 0.6), amp: s(65, 12), center: s(50, 10), irregularity: 0.15, asym: 1.0, pause_frac: 0.03, amp_std: 10, motion: 'moderate, long, steady strokes', description: '', motifs: [] },
         doggy:     { rate: s(2.4, 0.7), amp: s(60, 12), center: s(50, 10), irregularity: 0.15, asym: 0.9, pause_frac: 0.02, amp_std: 10, motion: 'fast, long, steady strokes', description: '', motifs: [] },
     },
@@ -1154,9 +1160,9 @@ const STARTER_LIBRARY = {
 function resolveAct(lib, name) {
     if (!lib?.acts || !name) return null;
     const n = String(name).toLowerCase().trim().replace(/[\s-]+/g, '_');
-    if (lib.acts[n]) return n;
-    for (const k of Object.keys(lib.acts)) if (k.includes(n) || n.includes(k)) return k;
-    return null;
+    if (Object.hasOwn(lib.acts, n) && lib.acts[n]) return n;
+    const matches = Object.keys(lib.acts).filter(k => k.toLowerCase().trim().replace(/[\s-]+/g, '_') === n);
+    return matches.length === 1 ? matches[0] : null;
 }
 
 function pickWeighted(items, weightFn) {
@@ -1750,6 +1756,7 @@ const DEFAULTS = {
     imageGen: true,             // Marinara: she may send pictures she has drawn by Marinara's image connection
     imageConnection: '',        // Marinara image connection id ('' = the chat's image model, else Marinara's default)
     imageEditConnection: '',    // connection for pictures that keep a woman you ❤ the same ('' = the one above, 'venice' = Venice directly)
+    veniceTextFallback: false,
     veniceKey: '',              // Venice API key, only for 'venice' above (Marinara's Venice service sends no reference pictures)
     veniceEditModel: 'qwen-edit-uncensored',
     veniceBase: 'https://api.venice.ai/api/v1',
@@ -1766,6 +1773,7 @@ const DEFAULTS = {
     rouletteMinutes: 3,         // porn roulette: minutes between spins
     styleProfile: 'Background', // connection profile that reads character cards for their style ('' = keywords only)
     charStyles: true,           // each character moves the Handy their own way (read from the card, refined by feedback)
+    predictivePrompt: true,    // send the optional prediction summary independently of pacing
     predictivePacing: false,    // opt-in: auto-progress to a learned successor act when past keptSec without a new tag
     characters: {},             // character key (avatar) -> their style and history with you
     library: null,              // imported motion_library.json (null = starter profiles)
@@ -1835,6 +1843,23 @@ function S() {
     return es[MODULE];
 }
 const LIB = () => S().library || STARTER_LIBRARY;
+let lastMissing = '';
+function unavailable(name) {
+    const key = String(name ?? '').replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 60);
+    lastMissing = `Unavailable act “${key}”. Command skipped. Existing playback is unchanged.`;
+    toast(lastMissing, 'warning');
+    ui.refresh();
+}
+function missingAct(cmd) {
+    if (cmd.act && !resolveAct(LIB(), cmd.act)) return cmd.act;
+    if (typeof cmd.blend === 'string') {
+        for (const part of cmd.blend.split(/[,;]/)) {
+            const key = part.split(':')[0].trim();
+            if (key && !resolveAct(LIB(), key)) return key;
+        }
+    }
+    return null;
+}
 const save = () => ctx().saveSettingsDebounced();
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // Today's date where you are (not UTC: an evening session must not be filed under tomorrow).
@@ -2075,11 +2100,15 @@ const actEngine = {
 
     async apply(cmd, automatic = false, favorite = null) {
         const s = S(); if (!s.enabled) return;
+        const missing = missingAct(cmd);
+        if (missing) return unavailable(missing);
+        if (!cmd.act && this.intent.act && !resolveAct(LIB(), this.intent.act)) return unavailable(this.intent.act);
         if (calib.gate(() => this.apply(cmd, automatic, favorite))) return;   // first motion of the session: confirm the setup first
         const my = epoch; this.starting++;
         try {
             if (!cmd._climax && climax.active) climax.cancel();   // any other instruction ends a climax push
-            const act = resolveAct(LIB(), cmd.act) || this.intent.act || Object.keys(LIB().acts)[0];
+            const act = resolveAct(LIB(), cmd.act || this.intent.act) || Object.keys(LIB().acts)[0];
+            lastMissing = '';
             if (favorite) chars.lastMove = { name: favorite.name, act, owner: favorite.owner || null, t: Date.now() };
             else if (cmd.act) chars.lastMove = null;
             if (act !== this.intent.act) {
@@ -2650,10 +2679,13 @@ const climax = {
     },
     async start(a = {}) {
         if (!S().enabled) return;
+        const missing = missingAct(a);
+        if (missing) return unavailable(missing);
         if (calib.gate(() => this.start(a))) return;
         const secs = clamp(num(a.climax) > 0 ? num(a.climax) : num(a.duration) > 0 ? num(a.duration) : 30, 10, 90);
         const act = resolveAct(LIB(), a.act) || (actEngine.running ? actEngine.intent.act : this.bestAct());
         const from = clamp(actEngine.running ? actEngine.intent.intensity : 0.45, 0.45, 0.9);
+        if (!resolveAct(LIB(), act)) return unavailable(act);
         this.cancel();
         Object.assign(this, { active: true, t0: Date.now(), ms: secs * 1000, from, sent: from });
         actEngine.intent.climax = true;
@@ -2875,11 +2907,10 @@ const chars = {
         const key = this.promptKey(), r = this.get(key); if (!r) return '';
         const mover = key !== this.activeKey() ? this.current() : null;   // someone else's tag is driving the device right now
         const acts = Object.entries(r.acts).filter(([, a]) => a.n > 0).sort((a, b) => (b[1].score + 0.1 * b[1].n) - (a[1].score + 0.1 * a[1].n));
-        const fav = acts.filter(([, a]) => a.score > 0.5).slice(0, 3).map(([k]) => k);
-        const cold = acts.filter(([, a]) => a.score < -0.5).slice(-2).map(([k]) => k);
+        const fav = acts.filter(([k, a]) => a.score > 0.5 && !(S().predictivePrompt && S().profile.acts[k]?.preferLess)).slice(0, 3).map(([k]) => k);
+
         const hist = [r.minutes ? `${r.minutes} min together` : '', r.edges ? `brought them to the edge ${r.edges}×` : '', r.finishes ? `made them finish ${r.finishes}×` : '',
             fav.length ? `the user loves it when ${r.name} does ${fav.join(', ')}` : '',
-            cold.length ? `less into ${r.name} doing ${cold.join(', ')}` : '',
             r.intensity != null && acts.length ? `usually goes at intensity ~${r.intensity.toFixed(1)}` : ''].filter(Boolean);
         return `CHARACTER STYLE: ${r.name} moves the device their own way: ${describeStyle(r.traits, r.learned)}. The device already plays it in that style; choose acts and intensity the way ${r.name} would${hist.length ? `. History with the user: ${hist.join('; ')}` : ''}.${this.memory(r)}${mover ? ` Right now ${mover.name} is the one moving the device; a tag from ${r.name} hands it over to ${r.name}'s style.` : this.duetText()}`;
     },
@@ -3065,6 +3096,8 @@ const FEEDBACK = {
     less:    { label: 'Smoother', icon: 'fa-minus',        act: (i) => { i.varOff -= 0.15; }, pat: (p) => { p.depth -= 6; } },
     love:    { label: 'Love this', icon: 'fa-heart' },
     nope:    { label: 'Not this',  icon: 'fa-thumbs-down' },
+    lessAct: { label: 'Less of this act', icon: 'fa-minus' },
+    lessScene: { label: 'Less of this scene', icon: 'fa-eye-slash' },
     close:   { label: "I'm close", icon: 'fa-fire' },
     climax:  { label: 'Finish me', icon: 'fa-bolt' },
     finish:  { label: 'Finished',  icon: 'fa-champagne-glasses' },
@@ -3072,18 +3105,17 @@ const FEEDBACK = {
 
 // ---------------------------------------------------------------- video search links
 // A tag's search="TERMS" becomes a link to the chosen site's own search results (never a specific video,
-// and nothing is fetched). Words that point at minors or at non-consensual material are removed from
-// every query first; if nothing is left, no link is made.
+// and nothing is fetched). Skip unsafe queries in full so a partial query never changes its meaning.
 const VIDEO_SITES = {
     pornhub: { name: 'Pornhub', url: (q) => `https://www.pornhub.com/video/search?search=${encodeURIComponent(q).replace(/%20/g, '+')}` },
     xhamster: { name: 'xHamster', url: (q) => `https://xhamster.com/search/${encodeURIComponent(q).replace(/%20/g, '+')}` },
     xvideos: { name: 'XVideos', url: (q) => `https://www.xvideos.com/?k=${encodeURIComponent(q).replace(/%20/g, '+')}` },
 };
 const PIC_SITE = { name: 'PornPics', url: (q) => `https://www.pornpics.com/?q=${encodeURIComponent(q).replace(/%20/g, '+')}` };
-const SEARCH_BLOCK = /\b(teens?|teenage\w*|tee?ny|underage\w*|minors?|young\w*|youth|little|tiny|kids?|child\w*|school\w*|students?|high ?school|barely|legal|loli\w*|shota\w*|babysitter\w*|daughter\w*|son|sister|brother|niece|nephew|incest\w*|family|virgin\w*|1[0-8]|eighteen|nineteen|years? old|hidden|spy\w*|voyeur\w*|upskirt\w*|creep\w*|leak\w*|stolen|revenge|drunk\w*|passed out|sleep\w*|asleep|unconscious|forc\w*|rap(e|ed|ing)|non ?con\w*|abus\w*|real (coworker|colleague|boss|neighbou?r)s?)\b/g;
+const SEARCH_BLOCK = /\b(?:teens?|teenage\w*|underage\w*|minors?|kids?|child\w*|preteen\w*|school(?:girl|boy)s?|loli\w*|shota\w*|(?:young|little)\s+(?:girl|boy|daughter|son)s?|1[0-7]|(?:[1-9]|1[0-7])[\s-]*(?:yo|years?[\s-]*old)|hidden[\s-]*cam(?:era)?s?|spycam\w*|upskirt\w*|leaked|stolen|revenge porn|drunk|passed out|asleep|unconscious|forced|rape|raped|raping|non[\s-]?con\w*|abuse)\b/i;
 function cleanQuery(q) {
     const t = String(q || '').toLowerCase().replace(/[’`]/g, "'").replace(/[^\p{L}\p{N}\s'-]/gu, ' ');
-    return t.replace(SEARCH_BLOCK, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 8).join(' ');
+    return SEARCH_BLOCK.test(t) ? '' : t.replace(/\s+/g, ' ').trim().slice(0, 90);
 }
 const videos = {
     list: [],   // the latest suggestions, newest last
@@ -3093,10 +3125,12 @@ const videos = {
         if (S().videoLinks && a.search && a.search !== true) {
             const q = cleanQuery(a.search);
             const key = VIDEO_SITES[String(a.site || '').toLowerCase()] ? String(a.site).toLowerCase() : (VIDEO_SITES[S().videoSite] ? S().videoSite : 'pornhub');
+            if (!q) toast('Search skipped. Use nonempty terms for consenting adults.', 'warning');
             if (q) out.push({ q, site: VIDEO_SITES[key].name, url: VIDEO_SITES[key].url(q), at: Date.now(), icon: '🔗' });
         }
         if (S().picLinks && a.pics && a.pics !== true) {
             const q = cleanQuery(a.pics);
+            if (!q) toast('Search skipped. Use nonempty terms for consenting adults.', 'warning');
             if (q) out.push({ q, site: PIC_SITE.name, url: PIC_SITE.url(q), at: Date.now(), icon: '📷' });
         }
         for (const v of out) { this.list.push(v); if (this.list.length > 5) this.list.shift(); }
@@ -3110,7 +3144,7 @@ const videos = {
             ? `add pics="SHORT SEARCH TERMS" for a link to PornPics search results of real-world examples of a style (to SHOW HIM a woman, send a picture with img= instead)`
             : `add pics="SHORT SEARCH TERMS" for pictures (e.g. pics="white cotton cheeky panties ass"): a link to PornPics search results, great for showing a cut, fabric or body part`);
         if (!L.length) return '';
-        return `- Suggestions: when it would help, ${L.join('; or ')}. Tell them what to look for. Describe adult performers only: never ages, "teen", young-sounding or family words, and nothing non-consensual (they are removed anyway).`;
+        return `- Suggestions: when it would help, ${L.join('; or ')}. Tell them what to look for. Describe consenting adult performers only.`;
     },
 };
 
@@ -3121,10 +3155,10 @@ const videos = {
 // pictures of her are drawn FROM it (an image-editing model keeps her face and body), for the rest of the
 // session and, for a cast member, in later games too. Pictures are only ever of invented adult women.
 // Anatomy first (extra heads, duplicate bodies, limbs, hands), then minors and clutter. Same anatomy terms as Chroma Likeness.
-const IMG_NEG = 'extra heads, two heads, extra faces, duplicate body, conjoined bodies, extra limbs, extra arms, extra legs, extra hands, extra fingers, missing fingers, fused fingers, deformed hands, distorted face, bad anatomy, unnatural proportions, child, minor, teenager, childlike body, young-looking face, school uniform, text, watermark, logo';
-const IMG_REAL = /\b(my|his|your|our)\s+(real\s+)?(wife|girlfriend|gf|ex|fianc\w*|coworkers?|colleagues?|boss|neighbou?rs?|friends?|classmates?|sister|mom|mother|cousin|aunt|step\w*)\b/i;
+const IMG_NEG = 'extra heads, two heads, extra faces, duplicate body, conjoined bodies, extra limbs, extra arms, extra legs, extra hands, extra fingers, missing fingers, fused fingers, deformed hands, distorted face, bad anatomy, unnatural proportions, child, minor, teenager, childlike body, text, watermark, logo';
+const IMG_REAL = /\b(?:(?:looks? (?:just )?like|resembles?|photo of|same face as)\s+(?:my|his|your|our)\s+|(?:my|his|your|our)\s+real\s+)(wife|girlfriend|gf|ex|fianc\w*|coworkers?|colleagues?|boss|neighbou?rs?|friends?|classmates?|sister|mom|mother|cousin|aunt|step\w*)\b/i;
 function cleanImgText(t, max = 500) {
-    return String(t || '').replace(/[<>"]/g, ' ').toLowerCase().replace(SEARCH_BLOCK, ' ').replace(/\s+([,.;])/g, '$1').replace(/\s+/g, ' ').trim().slice(0, max);
+    return String(t || '').replace(/[<>"]/g, ' ').toLowerCase().replace(/\s+([,.;])/g, '$1').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 const images = {
     host() { const h = ctx().handyImages; return h && h.available?.() ? h : null; },
@@ -3154,13 +3188,13 @@ const images = {
         const named = this.pictureTag([...prefix, { ...from, img: pics }])?.her;
         const name = named && (tagged || prefix.length) ? named : this.nameIn(text, msg);
         if (name && !this.isSelf(name, msg) && !from.her && !from.girl) cast.meet({ her: name });   // she joins the cast, so she stays the same
-        if (!name) return this.note('A picture needs her="NAME" (another woman of the cast, never you): none was drawn.');
+        if (!name) return this.note('A picture needs her="NAME" (a named fictional adult): none was drawn.');
         this.note('You used pics= (that only gives him a search link). To send him a picture, put img="WHAT THE PICTURE SHOWS" and her="HER NAME" on a <handy …/> tag. This time the picture was drawn from your pics= words.');
         return this.fromTags([...prefix, { ...from, img: pics, her: name }], msg);
     },
     // The woman a reply is about: a cast member named in it, else a woman it introduces by name ("Claire is gonna
     // wear…", who becomes a new invented cast member), else the last woman pictured, else the current one.
-    // Never the character herself (or him): pictures are only of the women of the cast.
+    // Only an explicit subject can identify the fictional speaker. Avoid guessing from a bare search.
     isSelf(name, msg) {
         const k = cast.key(name), c = ctx();
         // the speaking character, the chat's character and the user, by full name or first name
@@ -3199,11 +3233,15 @@ const images = {
         if (!a) return;
         const name = a.her;
         if (!name) return this.note('A picture needs her="NAME" (a woman of the cast): none was drawn.');
-        if (this.isSelf(name, msg)) return this.note(`No picture was drawn: pictures are of the other women of the cast, never of you (${name}).`);
+        const user = ctx().name1;
+        if (user && [user, user.trim().split(/\s+/)[0]].some(n => cast.key(n) === cast.key(name)))
+            return this.note('Choose a fictional adult character as the subject.');
+        if ([name, a.img, a.look, a.about].some(x => SEARCH_BLOCK.test(x) || IMG_REAL.test(x)))
+            return this.note('Pictures are only of invented adult women. Check the subject and description.');
         if (this.busy) return this.note('You asked for a picture while the last one was still being drawn: wait for it before asking again.');
         if (this.waitSec() > 0) return this.note(`Pictures are spaced out: the next one is possible in about ${this.waitSec()} s.`);
         const what = cleanImgText(a.img);
-        if (!what || IMG_REAL.test(String(a.img)) || IMG_REAL.test(String(a.look || a.about || ''))) return this.note('That picture was not drawn: pictures are only of invented adult women of the cast, never people he knows.');
+        if (!what) return this.note('That picture was not drawn: pictures are only of invented adult women of the cast, never people he knows.');
         const sub = this.subject(name), c = cast.all()[sub.k];
         const lookIn = [a.look, a.about].find((x) => x && x !== true);
         if (lookIn && !sub.look) sub.look = cleanImgText(lookIn, 300);
@@ -3217,11 +3255,13 @@ const images = {
             const prior = field === 'watch' ? current?.phrase : current?.[field] || current?.facets?.[field];
             const wardrobeChanged = (field === 'panties' && a.outfit) || (field === 'outfit' && a.panties);
             const value = a[field] || (!a.scene && !wardrobeChanged && prior) || '';
-            if (IMG_REAL.test(value)) return this.note('Use an invented adult cast member for this picture.');
+            if (IMG_REAL.test(value) || SEARCH_BLOCK.test(value)) return this.note('Use an invented adult cast member for this picture.');
             visual[field] = cleanImgText(value, 160);
         }
         // Retain wardrobe per subject across follow-ups. A newly specified outfit replaces the old pair.
         if (!visual.outfit && !visual.panties && !a.scene) Object.assign(visual, sub.wardrobe);
+        if ([sub.look, ...Object.values(visual)].some(x => IMG_REAL.test(x) || SEARCH_BLOCK.test(x)))
+            return this.note('Check the saved description for this fictional adult character.');
         sub.wardrobe = { outfit: visual.outfit, panties: visual.panties };
         const ref = msg?.extra?.marinara || {};
         return this.draw({ sub, what, ...visual, refs, chatId: ref.chatId, messageId: ref.messageId, swipeIndex: ref.swipeIndex, original: ref.original });
@@ -3231,7 +3271,7 @@ const images = {
         return [
             refs.length ? `Keep the woman from the reference picture${refs.length > 1 ? 's' : ''} exactly the same: same face, hair, eyes, skin, body shape and proportions. Only the pose, outfit, framing and setting change as described.` : '',
             `${S().imageStyle || DEFAULTS.imageStyle}.`,
-            `${sub.name}, an adult woman (25 or older): ${look}.`,
+            `${sub.name}, an adult woman: ${look}.`,
             scene ? `Setting or scene: ${scene}.` : '',
             outfit ? `Current outfit: ${outfit}.` : '',
             `The picture: ${what}.`,
@@ -3323,7 +3363,7 @@ const images = {
         if (!this.on()) return '';
         const ss = Object.values(this.session.subjects), pr = S().profile.pictures;
         const avail = this.busy ? `a picture of ${this.busy} is being drawn right now (don't ask for another yet)` : this.waitSec() ? `the next picture is possible in about ${this.waitSec()} s` : 'you may send a picture now';
-        const L = [`- PICTURES: you can show him a picture of a named, invented adult cast member. On request or at a visual turning point, include one <handy her="CAST NAME" img="ONE VISIBLE CHANGE"/>. Use her actual cast name. First portrait: add look="fixed facial features, hair, eyes, distinguishing detail, age 25+". Later portraits: keep her identity; specify the current outfit, action and framing. Never write <pics=…> for a generated picture. Exclude the speaker, user and real people. At most one picture per reply; ${avail}.`];
+        const L = [`- PICTURES: you can show him a picture of a named, invented adult cast member. On request or at a visual turning point, include one <handy her="CAST NAME" img="ONE VISIBLE CHANGE"/>. Use her actual cast name. First portrait: add look="fixed facial features, hair, eyes, distinguishing detail, adult age". Later portraits: keep her identity; specify the current outfit, action and framing. Never write <pics=…> for a generated picture. A named fictional adult speaker can appear. Exclude the user and real people. At most one picture per reply; ${avail}.`];
         for (const x of ss.slice(-4)) {
             const memory = x.pictureNote || cast.all()[x.k]?.pictureNote;
             if (memory) L.push(`- The user remembers ${x.name} for ${JSON.stringify(memory)}.`);
@@ -4601,6 +4641,17 @@ let regenTimer = null;
 function feedback(kind) {
     const f = FEEDBACK[kind]; if (!f) return;
     lastActivity = Date.now();
+    if (kind === 'lessAct') {
+        if (!actEngine.running) return toast('Start an act to rate it.');
+        const a = actPrefs(actEngine.intent.act);
+        a.preferLess = !a.preferLess;
+        toast(a.preferLess ? 'Marked for fewer requests when the predictive summary is on.' : 'Act preference cleared.');
+        save(); ui.refresh(); updatePrompt(); return;
+    }
+    if (kind === 'lessScene') {
+        if (!focus.cur) return toast('No active scene to rate.');
+        focus.credit('nopes'); save(); ui.refresh(); updatePrompt(); return;
+    }
     if (kind === 'close') return closeSignal();
     if (kind === 'finish') return finishSignal();
     if (kind === 'climax' && game.active && game.mode === 'daddy') { game.asking = true; return play.daddy('yes'); }   // daddy says so
@@ -4615,16 +4666,16 @@ function feedback(kind) {
     if (actEngine.running) {
         const i = actEngine.intent, a = actPrefs(i.act);
         if (f.act) { f.act(i); absorb(0.15); evolveSignature(); }
-        if (kind === 'love' || kind === 'nope') focus.credit(kind === 'love' ? 'loves' : 'nopes');
+        if (kind === 'love') focus.credit('loves');
         if (kind === 'love') play.love();
         if (kind === 'love') { absorb(0.5); creditMotifs(REWARD.love); creditActTrans(REWARD.love, 0.25); creditSignature('loves'); a.score = a.score * 0.9 + 1.5; a.loves++; }
-        if (kind === 'nope') { creditMotifs(REWARD.nope); creditActTrans(REWARD.nope, 0.25); a.score = a.score * 0.9 - 1.5; actEngine.recordKept(); }
+        if (kind === 'nope') creditMotifs(REWARD.nope);
         const r = chars.current();
-        if (r && (kind === 'love' || kind === 'nope')) {
-            const ca = chars.act(r, i.act); ca.score = ca.score * 0.9 + (kind === 'love' ? 1 : -1);
-            if (kind === 'love') { r.loves++; chars.sess(r).loves++; if (r.traits.exp + r.learned.expGain < 0.85) r.learned.expGain = Math.min(0.45, r.learned.expGain + 0.01); } else r.nopes++;
+        if (r && kind === 'love') {
+            const ca = chars.act(r, i.act); ca.score = ca.score * 0.9 + 1;
+            r.loves++; chars.sess(r).loves++; if (r.traits.exp + r.learned.expGain < 0.85) r.learned.expGain = Math.min(0.45, r.learned.expGain + 0.01);
         }
-        a.n++;
+        if (kind !== 'nope') a.n++;
         if (f.act || kind === 'nope') { clearTimeout(regenTimer); regenTimer = setTimeout(() => enqueue(() => actEngine.running && actEngine.regen()), S().transport === 'hssp' ? 700 : 150); }
     } else if (hamp.running) {
         const s = S(), p = hamp.params;
@@ -4978,6 +5029,31 @@ function actLine(name, e) {
     }
     return line;
 }
+function rankedActs(pr, lib) {
+    return Object.entries(pr.acts || {}).filter(([k, a]) => lib.acts[k] && (a.n > 0 || a.edges || a.finishes))
+        .map(([k, a]) => ({ k, a, rank: (a.score || 0) + 1.5 * (a.edges || 0) + 3 * (a.finishes || 0) }))
+        .sort((x, y) => y.rank - x.rank);
+}
+function predictiveSummary(pr, actRank) {
+    if (!S().predictivePrompt) return '';
+    const pred = [];
+    const topActs = actRank.filter((x) => x.rank > 0.5 && !x.a.preferLess).slice(0, 3).map((x) => x.k);
+    const lowActs = Object.keys(pr.acts || {}).filter(k => pr.acts[k].preferLess && resolveAct(LIB(), k));
+    if (topActs.length) pred.push(`top acts: ${topActs.join(', ')}`);
+    if (lowActs.length) pred.push(`request less often: ${lowActs.join(', ')}`);
+    const flows = Object.entries(pr.actTrans || {}).filter(([k, v]) => v > 0.25 && !k.split('>').some(act => lowActs.includes(act))).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k.replace('>', ' → '));
+    if (flows.length) pred.push(`favorite progressions: ${flows.join(', ')}`);
+    if (actEngine.running && actEngine.intent.act) {
+        const curA = pr.acts?.[actEngine.intent.act], onFor = Math.round((Date.now() - actEngine.keptSince) / 1000);
+        if (curA?.keptSec && onFor >= curA.keptSec * 0.9 && !climax.active) pred.push(`on ${actEngine.intent.act} for ${onFor}s (usually enjoys a shift around ~${Math.round(curA.keptSec)}s)`);
+    }
+    const ratedPat = Object.entries(pr.patterns || {}).filter(([, v]) => v.n >= 2 && Math.abs(v.score) >= 1).sort((a, b) => b[1].score - a[1].score);
+    if (ratedPat.length && (hamp.running || !actEngine.running)) {
+        const bestP = ratedPat.filter(([, v]) => v.score > 0).slice(0, 2).map(([k]) => k);
+        if (bestP.length) pred.push(`preferred HAMP patterns: ${bestP.join(', ')}`);
+    }
+    return pred.length ? `PREDICTIVE TASTE: ${pred.join('; ')}.` : '';
+}
 function profileText() {
     const s = S(), lib = LIB(), pr = s.profile;
     const L = [];
@@ -4990,28 +5066,11 @@ function profileText() {
     L.push(`- If the user says they are close, you are edging them: in character, pull back (lower intensity or stop), hold them right there, or push them over (raise it), and send the matching tag.`);
     L.push(`Available acts${lib.starter ? ' (starter defaults — not yet trained)' : ` (learned from ${lib.sources} scripted videos)`}:`);
     L.push(Object.keys(lib.acts).join(', '));
-    const actRank = Object.entries(pr.acts || {}).filter(([k, a]) => lib.acts[k] && (a.n > 0 || a.edges || a.finishes))
-        .map(([k, a]) => ({ k, a, rank: (a.score || 0) + 1.5 * (a.edges || 0) + 3 * (a.finishes || 0) }))
-        .sort((x, y) => y.rank - x.rank);
+    const actRank = rankedActs(pr, lib);
     const focusActs = [...new Set([actEngine.intent.act, ...actRank.slice(0, 2).map((x) => x.k), ...pr.log.slice(-3).map((e) => e.act)])].filter((k) => lib.acts[k]).slice(0, 5);
     for (const k of focusActs) L.push(actLine(k, lib.acts[k]));
-    const pred = [];
-    const topActs = actRank.filter((x) => x.rank > 0.5).slice(0, 3).map((x) => x.k);
-    const lowActs = actRank.filter((x) => (x.a.score || 0) < -0.5).slice(-2).map((x) => x.k);
-    if (topActs.length) pred.push(`top acts: ${topActs.join(', ')}`);
-    if (lowActs.length) pred.push(`usually skips: ${lowActs.join(', ')}`);
-    const flows = Object.entries(pr.actTrans || {}).filter(([, v]) => v > 0.25).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k.replace('>', ' → '));
-    if (flows.length) pred.push(`favorite progressions: ${flows.join(', ')}`);
-    if (actEngine.running && actEngine.intent.act) {
-        const curA = pr.acts?.[actEngine.intent.act], onFor = Math.round((Date.now() - actEngine.keptSince) / 1000);
-        if (curA?.keptSec && onFor >= curA.keptSec * 0.9 && !climax.active) pred.push(`on ${actEngine.intent.act} for ${onFor}s (usually enjoys a shift around ~${Math.round(curA.keptSec)}s)`);
-    }
-    const ratedPat = Object.entries(pr.patterns || {}).filter(([, v]) => v.n >= 2 && Math.abs(v.score) >= 1).sort((a, b) => b[1].score - a[1].score);
-    if (ratedPat.length && (hamp.running || !actEngine.running)) {
-        const bestP = ratedPat.filter(([, v]) => v.score > 0).slice(0, 2).map(([k]) => k);
-        if (bestP.length) pred.push(`preferred HAMP patterns: ${bestP.join(', ')}`);
-    }
-    if (pred.length) L.push(`PREDICTIVE TASTE: ${pred.join('; ')}.`);
+    const summary = predictiveSummary(pr, actRank);
+    if (summary) L.push(summary);
     const loves = pr.log.filter((e) => e.kind === 'love' && e.act).slice(-6);
     const vt = videos.text();
     if (vt) L.push(vt);
@@ -5040,7 +5099,7 @@ function profileText() {
     if (!game.active && game.lastResult && pending.some((e) => /^game-/.test(e.kind) && e.kind !== 'game-start')) L.push(`Game result: ${game.lastResult}. Tell them in character how they did.`);
     const ft = focus.text();
     if (ft) L.push(ft);
-    const FB = { 'finish-me': 'ASKED TO BE FINISHED (the device is already building to a climax: push them over in character)',
+    const FB = { nope: 'change this motion only, the act is still welcome', 'finish-me': 'ASKED TO BE FINISHED (the device is already building to a climax: push them over in character)',
         begged: game.active ? 'BEGGED TO CUM (the device has not changed: you decide whether they have earned it)' : 'begged to finish',
         'game-start': `STARTED THE ${GAMES[game.mode].toUpperCase()} (open it in character: tell them what to put on, and start the device)`,
         'game-allowed': 'game over: you allowed them to cum', 'game-ruined': 'game over: you ruined it', 'game-denied': 'game over: denied',
@@ -5154,6 +5213,8 @@ const isStop = (a) => !!a.stop || [a.act, a.pattern].some((v) => typeof v === 's
 function runCommand(a) {
     if (paused || !S().enabled || (calib.active && calib.step !== -1)) return;   // nothing else drives the device while you calibrate
     if (isStop(a)) return stopAll();
+    const missing = missingAct(a);
+    if (missing) return unavailable(missing);
     if (a.her || a.girl || a.about || a.look) cast.meet(a);
     if (a.trigger && a.trigger !== true) triggers.add(a.trigger, game.active ? game.mode : null);
     if (a.confess && a.confess !== true) confess.ask(a.confess);
@@ -5240,7 +5301,8 @@ const ui = {
         <label title="Saved in this extension's settings in Marinara. Marinara's own Venice image service can't send the picture you ❤, so the extension calls Venice itself for these.">Venice API key <input type="password" id="handy_venice_key" class="text_pole" autocomplete="off" placeholder="from venice.ai/settings/api"></label>
         <label>Venice edit model <input type="text" id="handy_venice_model" class="text_pole" placeholder="qwen-edit-uncensored"></label>
         <div class="flex-container"><div id="handy_venice_test" class="menu_button">Test Venice</div></div>
-        <div id="handy_venice_status" class="handy-small">Only pictures she drew and you ❤ are ever sent to Venice. If Venice fails, the picture is drawn by the image connection above instead, from her look alone.</div>
+        <label class="checkbox_label"><input type="checkbox" id="handy_venice_fallback"> On Venice service or billing errors, send just the text prompt to my new-image connection</label>
+        <div id="handy_venice_status" class="handy-small">Venice receives the prompt and the latest saved reference. Automatic text fallback is off by default.</div>
       </div>
       <label>Picture style <input type="text" id="handy_img_style" class="text_pole" placeholder="photorealistic amateur smartphone photo, natural light"></label>
       <label>At least this many seconds between pictures <input type="number" id="handy_img_gap" class="text_pole" min="0" max="3600"></label>
@@ -5299,6 +5361,7 @@ const ui = {
     </div>
     <hr>
     <b>Motion library</b>
+    <div id="handy_missing" role="status"></div>
     <div id="handy_lib_summary" class="handy-lib"></div>
     <div class="flex-container">
       <div id="handy_lib_import" class="menu_button">Import motion_library.json</div>
@@ -5307,6 +5370,9 @@ const ui = {
     <hr>
     <b>Learned taste</b>
     <label>Try new things <span class="flex-container"><input type="range" id="handy_explore" min="0" max="2" step="0.1"><span id="handy_explore_v"></span></span></label>
+    <label class="checkbox_label"><input type="checkbox" id="handy_predictive_prompt"> Send predictive taste summary to chat</label>
+    <div id="handy_prediction"></div>
+    <button type="button" id="handy_clear_less" class="menu_button">Clear act preferences</button>
     <label class="checkbox_label"><input type="checkbox" id="handy_predictive_pacing"> Predictive pacing (auto-progress when past your learned duration)</label>
     <small id="handy_profile_summary"></small>
     <details id="handy_inspector"><summary>Taste, Character &amp; Signature Inspector</summary>
@@ -5347,11 +5413,17 @@ const ui = {
         bind('#handy_auto', 'autoReplyOnFeedback', 'checked'); bind('#handy_show_panel', 'showPanel', 'checked');
         bind('#handy_close', 'closeAction'); bind('#handy_safeword', 'safeword'); bind('#handy_appid', 'appId');
         bind('#handy_finish', 'finishAction'); bind('#handy_detect', 'detectClimax', 'checked'); bind('#handy_session_check', 'sessionCheck', 'checked');
+        bind('#handy_predictive_prompt', 'predictivePrompt', 'checked');
+        $('#handy_clear_less').on('click', () => {
+            for (const a of Object.values(S().profile.acts)) delete a.preferLess;
+            save(); ui.refresh(); updatePrompt();
+        });
         bind('#handy_charstyles', 'charStyles', 'checked'); bind('#handy_predictive_pacing', 'predictivePacing', 'checked');
         bind('#handy_wpm', 'readWpm'); bind('#handy_arousal', 'arousalMeter', 'checked'); bind('#handy_videos_on', 'videoLinks', 'checked'); bind('#handy_pics_on', 'picLinks', 'checked');
         bind('#handy_img_on', 'imageGen', 'checked'); bind('#handy_img_conn', 'imageConnection'); bind('#handy_img_edit', 'imageEditConnection'); bind('#handy_img_style', 'imageStyle'); bind('#handy_img_gap', 'imageGapSec');
         $('#handy_img_on').on('change', () => { ui.refresh(); updatePrompt(); });
         $('#handy_img_test').on('click', () => images.test());
+        bind('#handy_venice_fallback', 'veniceTextFallback', 'checked');
         bind('#handy_venice_key', 'veniceKey'); bind('#handy_venice_model', 'veniceEditModel');
         $('#handy_img_edit').on('change', () => images.veniceBox()); $('#handy_img_conn').on('change', () => images.veniceBox());
         bind('#handy_comfy_url', 'comfyUrl'); $('#handy_comfy_check').on('click', () => images.checkComfy());
@@ -5404,10 +5476,10 @@ const ui = {
         const pickFile = (cb) => { const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.json' }); inp.onchange = async () => { try { cb(JSON.parse(await inp.files[0].text())); } catch (e) { toast(e.message, 'error'); } }; inp.click(); };
         $('#handy_lib_import').on('click', () => pickFile((j) => {
             if (!j.acts || !Object.keys(j.acts).length) throw new Error('Not a motion library');
-            S().library = j; save(); ui.refresh(); updatePrompt();
+            S().library = j; lastMissing = ""; save(); ui.refresh(); updatePrompt();
             toast(`Loaded ${Object.keys(j.acts).length} acts`, 'success');
         }));
-        $('#handy_lib_reset').on('click', () => { S().library = null; save(); ui.refresh(); updatePrompt(); });
+        $('#handy_lib_reset').on('click', () => { S().library = null; lastMissing = ""; save(); ui.refresh(); updatePrompt(); });
         $('#handy_export').on('click', () => {
             const url = URL.createObjectURL(new Blob([JSON.stringify({ ...S().profile, characters: S().characters }, null, 2)], { type: 'application/json' }));
             const a = Object.assign(document.createElement('a'), { href: url, download: 'handy-profile.json' }); a.click();
@@ -5592,6 +5664,12 @@ const ui = {
         $('#handy_char_traits, #handy_char_reread, #handy_char_forget, #handy_char_delete').toggle(!!sr);
         const c = cal();
         $('#handy_cal_summary').text(c ? `Calibrated${c.at ? ` on ${c.at}` : ''}: your base is device position ${c.base}, your tip ${c.tip}. Tip, base and the stroke limits now refer to your body.` : 'Not calibrated: motion uses the full device range (0 = bottom, 100 = top).');
+        const less = Object.keys(pr.acts).filter(k => pr.acts[k].preferLess);
+        $('#handy_prediction').text(!s.injectProfile || !s.predictivePrompt ? 'Summary off' :
+            predictiveSummary(pr, rankedActs(pr, lib)) || 'No prediction yet');
+        $('#handy_clear_less').text(less.length ? 'Clear less-frequent requests · ' + less.join(', ') : 'No less-frequent requests').prop('disabled', !less.length);
+        const absent = Object.keys(STARTER_LIBRARY.acts).filter(k => !resolveAct(lib, k));
+        $('#handy_missing').text([lastMissing, absent.length ? 'Missing starter categories · ' + absent.join(', ') : ''].filter(Boolean).join(' '));
         $('#handy_lib_summary').html(lib.starter
             ? 'Using starter defaults. Train a library from your scripted videos (see TRAINING.md).'
             : `${acts.length} acts from ${lib.sources} videos (${esc(lib.created || '')}):<br>` +

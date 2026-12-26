@@ -943,13 +943,13 @@ try {
         assert.match(lastEntry(), /In the Panty game, show the pair/);
         // a message element, so the live preview has somewhere to go
         let n = pics();
-        await turn('Look at her. <handy act="handjob" her="Dana" look="auburn bob, green eyes, freckles, curvy, 30s" img="bent over a desk, from behind, teen schoolgirl skirt pulled up" panties="red lace thong"/>');
+        await turn('Look at her. <handy act="handjob" her="Dana" look="auburn bob, green eyes, freckles, curvy, 30s" img="little black dress, hidden zipper, tiny red bow" panties="red lace thong"/>');
         await waitFor(() => state.uploads.length >= 1 && pics() === n + 1, 'picture drawn and saved').catch(async (e) => { throw new Error(e.message + ' pics=' + (pics() - n) + ' uploads=' + state.uploads.length + ' status=' + await pg.textContent('#handy_pic_status') + ' errors=' + JSON.stringify(pageErrors) + ' all=' + JSON.stringify(state.pictures.map(x=>[x.connectionId,(x.promptOverrides?.[0]?.prompt||'').slice(0,90)])) + ' last=' + JSON.stringify(state.chats.chat1.slice(-2).map(m=>m.content))); });
         const first = state.pictures.at(-1), fp = first.promptOverrides[0];
         assert.equal(first.connectionId, 'img1'); assert.equal(first.referenceImages, undefined);
-        assert.match(fp.prompt, /Dana, an adult woman \(25 or older\): auburn bob, green eyes, freckles, curvy, 30s/);
+        assert.match(fp.prompt, /Dana, an adult woman: auburn bob, green eyes, freckles, curvy, 30s/);
         assert.match(fp.prompt, /red lace thong panties/);
-        assert.doesNotMatch(fp.prompt, /teen|schoolgirl/, 'minor-coded words removed');
+        assert.match(fp.prompt, /little black dress, hidden zipper, tiny red bow/);
         assert.match(fp.negativePrompt, /child, minor/);
         assert.equal(fp.id, 'avatar:handy-picture', 'the prompt override reaches Marinara as-is');
         const up = state.uploads.at(-1); assert.ok(up.hasFile && up.hasPrompt && /multipart\/form-data/.test(up.type));
@@ -1024,7 +1024,14 @@ try {
         assert.match(ve.body.prompt, /Do not show: child, minor/, 'the negative prompt is folded in (multi-edit has none)');
         assert.doesNotMatch(ve.body.prompt, /Do not show:[^.]*extra heads/, 'body faults are not named in the prompt'); assert.match(ve.body.prompt, /two hands with five fingers each/, 'anatomy is described positively instead');
         await waitFor(() => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'Venice picture attached to her message');
-        // Venice failing: she still gets a picture, from the usual connection and her look alone
+        // No other connection receives the prompt by default, even for a billing error.
+        state.veniceFail = 402; state.expectedVenice = 1; n = pics(); v = state.venice.length;
+        await turn('<handy act="handjob" her="Dana" img="a navy jacket"/>');
+        await waitFor(async () => /balance is empty/.test(await pg.textContent('#handy_pic_status')), 'edit error shown');
+        assert.equal(pics(), n);
+        await openSettings(); await pg.check('#handy_venice_fallback'); await pg.click('#handy-st-settings .handy-st-close');
+        await waitFor(() => state.storage.settings?.veniceTextFallback, 'saved text fallback choice');
+        // With opt-in a billing error can trigger text-only fallback.
         state.veniceFail = 402; state.expectedVenice = 1; n = pics(); v = state.venice.length;
         await turn('<handy act="handjob" her="Dana" img="in the bath"/>');
         await waitFor(() => state.venice.length === v + 1 && pics() === n + 1, 'fallback picture');
@@ -1059,7 +1066,7 @@ try {
         assert.equal(kg['5'].class_type, 'CLIPTextEncode'); assert.match(kg['5'].inputs.text, /duplicate body/); assert.ok(kg['24'] && kg['24'].inputs.conditioning[0] === '5', 'the reference reaches the negative side too');
         assert.equal(kg['1'].inputs.unet_name, 'pornmaster_flux2_klein_9b_turbo_fp8.safetensors', 'the turbo file is used, not the base file listed before it');
         assert.match(kg['4'].inputs.text, /^Image 1 shows the woman to keep\. Keep the woman from the reference picture exactly the same/);
-        assert.match(kg['4'].inputs.text, /adult woman \(25 or older\)/);
+        assert.match(kg['4'].inputs.text, /adult woman/);
         await waitFor(() => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'ComfyUI picture attached to her message');
         gN = comfyState.graphs.length; upN = state.uploads.length;
         await turn('<handy act="handjob" her="Mia" look="black pixie cut, tall, 30s" img="stretching by a window"/>');
@@ -1103,13 +1110,16 @@ try {
         assert.match(lastEntry(), /You used pics=/);
         assert.match(lastEntry(), /SEND HIM A PICTURE of her in it/);
         assert.match(lastEntry(), /Never write <pics=/);
-        // never the character herself, by tag or by the pics= fallback
+        // An explicitly named fictional adult speaker is valid. Ambiguous searches stay searches.
         n = pics();
-        await turn('Look at me. <handy act="handjob" her="Vex" img="me in pink lace"/>');
-        await turn('Mm. <handy act="handjob"/>');
-        assert.match(lastEntry(), /never of you \(Vex\)/);
+        await turn('Look at me. <handy act="handjob" her="Vex" img="adult portrait in a pink jacket"/>');
+        await waitFor(() => pics() === n + 1, 'fictional speaker portrait');
+        assert.match(state.pictures.at(-1).promptOverrides[0].prompt, /Vex, an adult woman/);
+        await waitFor(async () => state.chats.chat1.at(-1).extra?.attachments?.length === 1, 'speaker portrait attached');
         await turn('Vex is wearing pink lace for you. <pics="pink lace panties">');
-        assert.equal(pics(), n, 'a reply about herself draws nothing');
+        assert.equal(pics(), n + 1, 'an implicit subject cannot identify the speaker');
+        await turn('<handy act="handjob" her="Vex" img="teen schoolgirl"/>');
+        assert.equal(pics(), n + 1, 'minor-coded subject withheld');
         // a failure is reported, not fatal
         state.imageFail = true; state.expected500 = 1; n = pics();
         await turn('<handy act="handjob" her="Dana" img="in the shower"/>');
@@ -1198,9 +1208,13 @@ try {
         await pg.evaluate(() => { const d = document.createElement('div'); d.dataset.messageId = 'bridge-msg'; d.style.cssText = 'width:400px;height:40px'; d.textContent = 'her message'; document.getElementById('app').append(d); });
         state.next = { mode: 'new', content: 'Look at this. <pics="sleeping drunk redhead in stockings"/>' };
         await pg.evaluate(() => window.sendTurn({ chatId: 'chat1', userMessage: 'show me' }));
+        await pg.waitForTimeout(1000);
+        assert.equal(bridgeQueries.length, 0, 'unsafe requests are not rewritten as partial queries');
+        state.next = { mode: 'new', content: 'Look at this. <pics="little black dress with hidden zipper"/>' };
+        await pg.evaluate(() => window.sendTurn({ chatId: 'chat1', userMessage: 'show me' }));
         await pg.evaluate(id => { document.querySelector('[data-message-id="bridge-msg"]').dataset.messageId = id; }, state.chats.chat1.at(-1).id);
         await waitFor(() => bridgeQueries.length === 1, 'bridge asked', 4000);
-        assert.equal(bridgeQueries[0], 'redhead in stockings', 'minor and non-consent words removed before searching');
+        assert.equal(bridgeQueries[0], 'little black dress with hidden zipper', 'ordinary words survive through the bridge');
         await waitFor(async () => /Could not retrieve image/.test(await pg.textContent('figure[data-handy-image-poc]').catch(() => '')), 'bridge failure shown');
         assert.equal(pics(), n, 'a PornPics search never goes to the image model');
         await pg.uncheck('#handy-st-auto-images');

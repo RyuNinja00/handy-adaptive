@@ -25,6 +25,44 @@ class MediaResolutionTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_old_id_survives_move_and_new_signature_survives_touch(self):
+        original = self.root/"old.mp4"
+        original.write_bytes(b"0123456789")
+        fp = make_script(original.with_suffix(".funscript"))
+        saved = dict(video=str(original), visual_id=visual.media_id(original), fingerprint=fp)
+        folder = self.root/"new"
+        folder.mkdir()
+        video = original.rename(folder/original.name)
+        original.with_suffix(".funscript").rename(folder/"old.mp4.funscript")
+        self.assertEqual(t.resolve_media(saved, folder), (str(video), "ok"))
+        signed = dict(saved, media_signature=t.media_signature(video))
+        os.utime(video, (1000,1000))
+        self.assertEqual(t.resolve_media(saved, folder), (None, "changed"))
+        self.assertEqual(t.resolve_media(signed, folder), (str(video), "ok"))
+        video.write_bytes(b"9876543210")
+        os.utime(video, (1000,1000))
+        self.assertEqual(t.resolve_media(signed, folder), (None, "changed"))
+
+    def test_root_collisions_parallel_scripts_and_shared_index(self):
+        from unittest.mock import patch
+        (self.root/"x.mp4").write_bytes(b"x")
+        fp = make_script(self.root/"x.funscript")
+        saved = dict(video=str(self.root/"gone"/"x.mp4"), fingerprint=fp)
+        folder = self.root/"second"
+        folder.mkdir()
+        (folder/"x.mp4").write_bytes(b"x")
+        make_script(folder/"x.funscript")
+        index = {}
+        with patch.object(t.os, "walk", wraps=os.walk) as walk:
+            for _ in range(3):
+                self.assertEqual(t.resolve_media(saved,self.root,index),(None,"duplicate"))
+            self.assertEqual(walk.call_count, 1)
+        (folder/"x.mp4").unlink()
+        make_script(self.root/"x.funscript", n=6)
+        self.assertEqual(t.resolve_media(saved,self.root),(None,"mismatch"))
+        (self.root/"x.funscript").unlink()
+        self.assertEqual(t.resolve_media(saved,self.root),(str(self.root/"x.mp4"),"ok"))
+
     def test_direct_and_changed_visual_id(self):
         video = self.root / "sample.mp4"
         video.write_bytes(b"original-video-bytes")

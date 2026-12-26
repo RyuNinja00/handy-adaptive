@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.23.1.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.24.0.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -514,7 +514,9 @@ python3 trainer.py analyze ../training --vlm-url ""
 | **Tip / Base** | Moves the stroke range up or down |
 | **Wilder / Smoother** | More organic and varied vs. more steady and mechanical |
 | **❤ Love this** | Strong positive rating for what's playing now |
-| **👎 Not this** | Negative rating; switches to something else at once |
+| **👎 Not this** | Rate the motion and switch phrases without downrating the act or scene |
+| **Less of this act** | Toggle a less frequent request in the predictive taste summary |
+| **Less of this scene** | Rate the current visual focus separately |
 | **🥂 Finished** | You climaxed. The phrases from the last ~20 s are rated up firmly, the act's finish count is remembered and shown to the AI, and the device winds down gently for 20 s, then stops (or as set in *When I press "Finished"*). A new AI tag during the wind-down takes over. |
 | **Position bar** | Live position, your base on the left and your tip on the right. |
 | **🔥 I'm close** | Edging signal. Eases off at once (unless you chose *Let the AI decide*), and tells the AI, which pulls back, holds or pushes you over in character. The AI is told how many times you've been on the edge in this chat. |
@@ -648,7 +650,7 @@ Each game keeps a short note on how it went last time. From your second game on,
 When a scene would help, she can suggest a video search or a picture search. A link appears under her message (in SillyTavern) and on the panel, which keeps the last three. Clicking it opens the site's own search results for her terms, for example *milf black lace lingerie POV* on Pornhub. The extension never fetches or chooses videos itself.
 
 - **Which site:** video searches go to Pornhub, xHamster or XVideos (pick under *Site for video searches* in the settings). Picture searches (📷) go to PornPics, and the Panty game uses them to show the cut, fabric or body part she's describing. Each kind has its own on/off switch in the settings.
-- **Query filter:** before any link is made, words that point at minors (ages, "teen", "young", school, family words) or at non-consensual material (hidden cams, upskirts, drunk, sleeping, forced and the like) are removed from the query. If nothing is left, no link is made. The sites' own moderation is good but not perfect, so this is an extra layer.
+- **Search terms** retain ordinary words such as “little black dress” and “hidden zipper.” A query flagged for minors or nonconsent is skipped as a whole.
 - **In Marinara**, the links appear only on the panel.
 
 #### Pictures she sends (Marinara only)
@@ -687,7 +689,7 @@ Marinara has Venice.ai as an image service, but it doesn't send reference pictur
 4. **Venice edit model**: `qwen-edit-uncensored` by default. Venice's other edit models have stricter content rules.
 5. Press **Test Venice**: it turns a simple drawing into a photo of an apple, which checks the key, the model and that your browser may call Venice.
 
-Only her newest ❤ picture is sent, with *safe mode* off so Venice doesn't blur it. Venice's editing has no negative prompt, so the avoid-list (anything young-looking and so on) is added to the prompt. If Venice fails (no credit, a refusal, unreachable), she still sends the picture: it's drawn by your **Image connection** from her look alone, and the panel says why.
+Venice receives the newest saved reference and a written prompt. On failure, no other connection receives that prompt by default. You can opt in to a text-only retry through the new-image connection on billing, rate-limit or server errors. An edit refusal does not trigger that option.
 
 **How it works in a game**
 
@@ -704,7 +706,7 @@ Only her newest ❤ picture is sent, with *safe mode* off so Venice doesn't blur
 - **Cuckqueen:** when she picks the other woman for you, she shows you her first, then keeps sending pictures of that same woman as the game goes on.
 - **Two-girl rivalry:** the rival, then the rival taunting you as the score changes. **Watch party** and **Fucktoy** use pictures now and then.
 
-**Limits that always apply:** pictures are only of invented adult women of the cast, never the character herself, never real people, and never anyone you mention knowing (such a request isn't drawn). They can't be made from a photo you supply. Words that point at minors or non-consent are removed from every picture request, and the image model is told to avoid anything young-looking. A failed picture shows on the panel, and the game carries on.
+**Picture subjects.** Use a named fictional adult character, including a fictional speaker. Real-person likeness requests, minors and nonconsensual material are excluded. Your provider may apply additional limits.
 
 #### Story mode
 
@@ -771,6 +773,8 @@ There is no fixed script for any act. For each act the engine combines:
 |---|---|
 | Faster / Slower / Longer / Shorter / Tip / Base / Wilder / Smoother | The change applies now, and part of it is kept as your preference for this act |
 | ❤ Love this | Current settings strongly kept for this act; phrases and phrase pairs from the last ~8 s rated up |
+| Less of this act | Toggles a request for fewer appearances. Inspect or clear these requests in settings. Turning off **Send predictive taste summary to chat** suppresses this summary while leaving live feedback and other instructions in place. |
+| Less of this scene | Rates only the visual focus |
 | 👎 Not this | Phrases and pairs from the last ~8 s rated down; plays something different immediately |
 | ⭐ Save favorite | Exact setup stored; you or the AI can recall it by name |
 | 🔥 I'm close | Phrases from the last ~10 s rated up (they worked), and the act's edge count is remembered and shown to the AI |
@@ -951,7 +955,7 @@ Everything the extension learns is stored in SillyTavern's own settings for your
 **Pictures: she says she's showing you one, but nothing is drawn**
 - Some models "show" with `pics="…"` or a bare `<pics="…">` tag. Those are only picture-search links. A drawn picture needs `img="…"` and `her="NAME"` on a `<handy …/>` tag.
 - Since 0.14.3, during a game, a `pics=` request is drawn anyway, of the woman the reply names (for example "Claire is gonna wear…"), and the AI is told to use `img=` next time. Outside a game, `pics=` stays a search link.
-- It is never a picture of the character herself. A reply about her draws nothing.
+- To request a portrait of the fictional adult speaker, use her explicit name in the picture tag. A bare search does not identify her.
 
 **Pictures: "image_urls: is required" (or the picture fails right away)**
 - The connection used for new pictures is an **image-editing** model (SpicyAPI's MiniMax H3 *edit* model, image-to-image, and similar), and those can only change an existing picture.

@@ -92,6 +92,10 @@ check(code != 0 and "refus" in out.lower(), "it says the model is probably refus
 check(not any(a.get("complete") for a in an.values()), "none of them is counted as trained")
 check(not os.path.exists(OUT), "nothing was built from them")
 
+code, out = auto("--unusable-limit", "0")
+an = analyses()
+check(len(an) == 5 and not any(a.get("complete") for a in an.values()), "optional continue mode leaves failures retryable")
+check(not os.path.exists(OUT), "continuing never builds from failed replies")
 mode["refuse"] = False
 code, out = auto()
 an = analyses()

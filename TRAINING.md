@@ -21,7 +21,9 @@ In step 4 select **Adaptive matching** and click **Build adaptive library**. Thi
 
 **Short gaps.** For an isolated unresolved interval of 2 to 3.1 seconds, adaptive matching can use two immediately adjacent manual labels. They must agree, both visual signatures must be close, and the saved contacts and specialist votes must support the result. Additional checks apply to disputed subtypes. This path can work even with a single reviewed video. Automatic answers cannot extend a chain.
 
-**Understanding the report.** For four or more checked source groups, a second evaluation fits visual rules and thresholds without any of the test videos. It compares eligible saved predictions with the adaptive visual rules on the same checked examples, including usable unknowns. Outdated or unavailable original answers cannot be scored. This is a diagnostic for the visual rules only. It does not measure the complete export, temporal gap filling or your future accuracy. Both calibration and testing use bounded samples. The local file `handy_cache/adaptive.json` records decisions, evidence and suggested checks. Keep it private.
+**Evidence checks.** Personal and adaptive changes must pass the same verification at export. A visual match cannot replace a failed independent chest-contact check. Oral depth needs a compatible focused read. A deep classification also requires repeated low points or a sustained low hold and specialist support. Position labels need matching focused posture evidence. If a rule fails, the original prediction or unknown remains available for review. Checked labels always take priority. Reason counts appear in Last refinement and individual blocked proposals stay in the local report.
+
+**Understanding the report.** For four or more checked source groups, a second evaluation fits visual rules and thresholds without any of the test videos. It compares eligible saved predictions with the adaptive visual rules on the same checked examples, including usable unknowns. Outdated or unavailable original answers cannot be scored. This is a diagnostic for the visual rules only. It does not measure the complete export, temporal gap filling or your future accuracy. The per-label report shows precision (correct among predictions) and recall (correct among checked examples of that label). A dash means there is no denominator. Both calibration and testing use bounded samples. The local file `handy_cache/adaptive.json` records decisions, evidence and suggested checks. Keep it private.
 
 ### Refine from saved labels
 
@@ -62,7 +64,7 @@ The Windows trainer fits a personal classifier on Save and reloads it at launch.
 
 ### Speed and progress
 
-The bar measures the **current video**. The queue counter changes when a file finishes. The timestamp is the point reached in the script. Each section ends at an interval boundary or a manual label boundary. The estimate starts after three newly analyzed intervals and uses the last 20 at most. It excludes fast cache hits from the average and can overestimate remaining work if many later intervals are idle or already checked. The step timer shows how long the current operation has taken. A long wait alone cannot tell you whether a model has stalled.
+The bar measures the **current video**. The queue counter changes when a file finishes. The timestamp is the point reached in the script. Each section ends at an interval boundary or a manual label boundary. After three completed intervals the estimate uses elapsed time across the last 20 intervals, including cached and idle ones. Second checks count extra passes, even when a frame read fails. Changing scene complexity and cache hit rates can still affect the estimate. The step timer shows how long the current operation has taken. A long wait alone cannot tell you whether a model has stalled.
 
 - **Default** keeps four primary samples and the usual verification rules. FFmpeg reads nearby samples together, with independent seeks as a fallback. On CPU the classifier runs alongside the local vision request. CUDA keeps them sequential to avoid sharing GPU memory under load.
 - **Advanced options → Fast classifier** skips evaluating horizontal mirror copies. It preserves original frames, script timing and verification checks but may change scores. Compare results with **Compare models on checked labels** before relying on it for difficult scenes.
@@ -71,7 +73,9 @@ The bar measures the **current video**. The queue counter changes when a file fi
 
 ### Review broad suggestions
 
-Open **Review labels → Broad suggestions** for a selected video. This reads saved evidence locally. Watch each interval before choosing **Use**. A suggestion becomes a checked label only when you accept it, and **Save** applies it to the library inputs. You can leave a row unknown or select a more precise label. The filter hides rows as you accept them.
+Open **Review labels → Broad & context suggestions** for a selected video. This reads saved evidence locally. Watch each interval before choosing **Use**. A suggestion becomes a checked label only when you accept it, and **Save** applies it to the library inputs. You can leave a row unknown or select a more precise label. The filter hides rows as you accept them.
+
+A context suggestion uses two matching adjacent checks or strong original predictions around a single gap up to four seconds long. Visible contact and the local classifier must agree. Where depth or posture is unresolved, the suggestion stays broad. No suggestion can become another suggestion’s evidence. A conflicting personal match is marked for inspection and can be manually confirmed.
 
 - If both models support oral contact and the script cannot confirm depth, the trainer can suggest **oral_unspecified**. It also flags tentative mixed-contact cases when at least three of four frames support oral involvement. These need particular care because hand movement may dominate.
 - If all four contact observations and the specialist agree on the broad activity but the position readings conflict, the trainer can suggest **intercourse**. It never uses that conflict to choose a position.
@@ -85,9 +89,13 @@ Save edits and close the review tab. In **Review and refine → Optional · retr
 2. **Retry unknowns in LM Studio** uses new sample times and a shorter prompt with the selected LM Studio model. It keeps the original interval boundaries. Only unresolved automatic predictions are eligible. No neighboring labels are copied. An unchanged valid retry is skipped on subsequent attempts. Failed reads and malformed replies can be retried. Stop and resume using the same button.
 3. Reopen **Review labels**. Expand **Why?** for a count by reason or use **Unknown only**. The “unsure” total also includes low-confidence labels. Rows can group adjacent intervals. Check a few recovered labels and correct them before building.
 
+In 0.24.0, a retry may establish `oral_unspecified` when both four-frame reads have unanimous, high-scoring specialist support, at least three oral contact observations each, and no conflicting contact in the retry. This path never selects a specific depth. The revised retry key lets previously attempted unknowns run once more. Optional online consensus can also check a two-and-two contact split with four shifted frames. The split alone cannot add a label.
+
 The first recovery or retry preserves the original analysis as `handy_cache/<name>.analysis.json.before-retry`. The backup stays local. It is excluded from library builds. A new retry may still take time when many intervals are unknown.
 
 ### Network folders
+
+Select the folder **before** opening Review labels, filling missing examples or refining. The trainer checks moved pairs by the video filename and script fingerprint. Choose a narrower folder for duplicate matches. Keep a matching script beside the video, or a unique matching script elsewhere in the selected tree. A moved legacy analysis with a visual ID also requires the original file size and modification time. A copy that changed its timestamp needs the original or a new analysis in a separate cache. New analyses and actual retries store a path-independent sample of the file. This is a fast identity check, not a full-file comparison.
 
 Keep the trainer on your PC. Select the network folder with **Browse**, or paste the full path, such as `\\server\share`, `//server/share` or `Z:\Videos`. A share root is supported. **Check folder** tests whether Windows can list the folder, even with LM Studio off. It does not open media or modify the share. Training also searches subfolders, so choose a smaller subfolder if you only want to analyze a few files.
 
@@ -311,3 +319,7 @@ Videos are recognized by their script, not their file name: a renamed video isn'
 - **Motion feels robotic**: add more varied examples for that act, or press *Wilder*.
 - **Motion lags behind feedback**: use *Streaming* transport (the default). *Script sync* is smoother but takes about a second to react.
 - **Script sync errors**: the upload server may have changed. The extension falls back to streaming automatically. You can change the upload URL under Advanced.
+
+### Unattended failure limit
+
+The `auto` command defaults to stopping after three consecutive videos where at least half of three or more requested intervals returned unusable results. A valid uncertain label does not count as a failure. Set `--unusable-limit 0` or `HANDY_UNUSABLE_LIMIT=0` to keep scanning, or choose a positive limit. A broken model can then waste time across the queue. Failed analyses remain incomplete and retryable. The desktop training button has no three-video cutoff.

@@ -24,6 +24,7 @@ export const STARTER_LIBRARY = {
         blowjob:   { rate: s(1.4, 0.5), amp: s(45, 15), center: s(66, 10), irregularity: 0.32, asym: 1.15, pause_frac: 0.08, amp_std: 14, motion: 'moderate, medium strokes biased to the tip, organic rhythm, varying depth', description: '', motifs: [] },
         deepthroat:{ rate: s(0.8, 0.3), amp: s(80, 10), center: s(48, 8),  irregularity: 0.3, asym: 1.3, pause_frac: 0.2, amp_std: 10, motion: 'slow, full-length strokes with holds at the base', description: '', motifs: [] },
         cowgirl:   { rate: s(1.7, 0.6), amp: s(50, 15), center: s(45, 12), irregularity: 0.22, asym: 0.9, pause_frac: 0.04, amp_std: 12, motion: 'moderate, medium strokes lower in the range', description: '', motifs: [] },
+        reverse_cowgirl:   { rate: s(1.5, 0.5), amp: s(50, 15), center: s(50, 12), irregularity: 0.22, asym: 0.9, pause_frac: 0.04, amp_std: 12, motion: 'moderate, medium strokes around the middle (starter estimate)', description: '', motifs: [] },
         missionary:{ rate: s(1.8, 0.6), amp: s(65, 12), center: s(50, 10), irregularity: 0.15, asym: 1.0, pause_frac: 0.03, amp_std: 10, motion: 'moderate, long, steady strokes', description: '', motifs: [] },
         doggy:     { rate: s(2.4, 0.7), amp: s(60, 12), center: s(50, 10), irregularity: 0.15, asym: 0.9, pause_frac: 0.02, amp_std: 10, motion: 'fast, long, steady strokes', description: '', motifs: [] },
     },
@@ -32,9 +33,9 @@ export const STARTER_LIBRARY = {
 export function resolveAct(lib, name) {
     if (!lib?.acts || !name) return null;
     const n = String(name).toLowerCase().trim().replace(/[\s-]+/g, '_');
-    if (lib.acts[n]) return n;
-    for (const k of Object.keys(lib.acts)) if (k.includes(n) || n.includes(k)) return k;
-    return null;
+    if (Object.hasOwn(lib.acts, n) && lib.acts[n]) return n;
+    const matches = Object.keys(lib.acts).filter(k => k.toLowerCase().trim().replace(/[\s-]+/g, '_') === n);
+    return matches.length === 1 ? matches[0] : null;
 }
 
 function pickWeighted(items, weightFn) {

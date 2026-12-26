@@ -138,29 +138,35 @@ class VideoProgress:
     def __init__(self, index, total, video):
         self.title = f"Video {index} of {total}   |   {Path(video).name}"
         self.recent = []
-        self.fresh = 0
+        self.fresh = self.extra = 0
         self.last_sent = -1
 
     def begin(self, number, total, start, end, last):
         self.done, self.total = number - 1, total
         self.at, self.end, self.last = start, end, last
         self.started = time.monotonic()
+        self.verifying = False
+
+    def verify(self):
+        self.verifying = True
+        self.extra += 1
 
     def stage(self, name):
         recent = sum(self.recent) / len(self.recent) if self.recent else None
         eta = round(recent * (self.total - self.done)) if len(self.recent) >= 3 else None
         self.last_sent = time.monotonic()
         emit(self.title, int(100 * self.done / self.total), video=dict(
-            done=self.done, total=self.total, analyzed=self.fresh, at=t.fmt_time(self.at),
+            done=self.done, total=self.total, analyzed=self.fresh, extra=self.extra, at=t.fmt_time(self.at),
             last=t.fmt_time(self.last), stage=name, seconds=round(recent, 1) if recent else None,
             eta=eta, in_slice=round(self.last_sent - self.started, 1)))
 
     def complete(self, queried):
         self.done += 1
         self.at = self.end
+        queried = queried or self.verifying
         if queried:
             self.fresh += 1
-            self.recent = (self.recent + [time.monotonic() - self.started])[-20:]
+        self.recent = (self.recent + [time.monotonic() - self.started])[-20:]
         if self.done == self.total:
             self.stage("Finalizing video")
         elif not queried and time.monotonic() - self.last_sent >= .5:
@@ -190,7 +196,7 @@ def worker(job):
         adaptive = job.get("adaptive", False)
         output = "motion_library.adaptive.json" if adaptive else "motion_library.refined.json"
         report = refine.run(t, CACHE, OUT.with_name(output), new_memory(), emit, extract,
-                            job.get("taste"), adaptive=adaptive)
+                            job.get("taste"), adaptive=adaptive, training_dir=args.training)
         if adaptive:
             report["queue"] = sorted(report["queue"], key=lambda r:(-r["priority"],r["rank"],r["video"]))[:12]
         t.write_json(str(CACHE / ("adaptive.json" if adaptive else "refinement.json")), report, indent=1)
@@ -216,7 +222,9 @@ def worker(job):
     args.shortcut = job.get("shortcut", False)
     try:
         args.memory = new_memory()
-        report = args.memory.fit(t.saved_analyses(str(CACHE)), extract)
+        index = {}
+        report = args.memory.fit(t.saved_analyses(str(CACHE)), extract,
+                                 resolver=lambda data: t.resolve_media(data, args.training, index)[0])
     except sqlite3.Error:
         if job["action"] == "learn":
             raise ValueError("Unable to read visual memory. Check the cache folder and free space.") from None
@@ -338,8 +346,15 @@ class Desktop:
         if action == "browse":
             folder = browse()
             return dict(folder=t.normalize_folder(folder) if folder else "")
-        if action == "check-folder":
-            return dict(folder=t.check_folder(t.normalize_folder(str(obj.get("folder", "")))))
+        if action in ("check-folder", "review-folder"):
+            folder = str(obj.get("folder", "")).strip()
+            if action == "review-folder" and not folder:
+                return {}
+            folder = t.check_folder(t.normalize_folder(folder))
+            if getattr(self, "server", None):
+                self.server.training_dir = folder
+                self.server.listing = {}
+            return dict(folder=folder)
         with self.lock:
             if action == "stop" and self.busy and self.phase["state"] == "working":
                 self.stop.touch()
@@ -367,7 +382,7 @@ class Desktop:
             if window not in (3, 5, 10):
                 raise ValueError("Choose a listed interval.")
             folder = str(obj.get("folder", "")).strip().strip('"')
-            if action == "train" or (action == "benchmark" and folder):
+            if action == "train" or (action in ("benchmark", "retry-unknown", "refine", "learn") and folder):
                 folder = t.normalize_folder(folder)
             job = dict(action=action, window=window, fast=obj.get("fast") is True,
                        adaptive=action=="refine" and obj.get("adaptive") is True,
@@ -443,6 +458,9 @@ class Desktop:
 
     def perform(self, job):
         action, folder = job["action"], job["folder"]
+        if folder and getattr(self, "server", None):
+            self.server.training_dir = folder
+            self.server.listing = {}
         if action in ("build", "refine"):
             self.update("Building the library from saved training...", state="building")
             taste = t.find_taste(argparse.Namespace(taste=None, cache=str(CACHE)))
@@ -458,6 +476,7 @@ class Desktop:
                 log = CACHE / ("adaptive.json" if adaptive else "refinement.json")
                 report = json.loads(log.read_text(encoding="utf-8"))
                 report.pop("decisions", None)
+                report.pop("blocked", None)
                 self.refinement = report
                 self.output = OUT.with_name("motion_library.adaptive.json" if adaptive else "motion_library.refined.json")
                 counts = report["counts"]

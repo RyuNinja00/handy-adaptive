@@ -94,6 +94,7 @@ class Refiner:
         self.report = dict(version=1, decisions=[], counts=Counter())
         self.counts = self.report["counts"]
         self.sources = {}
+        self.training_dir, self.index = None, {}
 
     def check(self):
         if self.t.STOP.check():
@@ -105,14 +106,13 @@ class Refiner:
         todo = [w for w in rows if visual.bounds(w) not in result]
         if not todo:
             return result
-        if hasattr(self.t, "resolve_media"):
-            resolved, status = self.t.resolve_media(data, getattr(self, "training_dir", None))
-            if status == "ok" and resolved:
-                video = resolved
-        try:
-            available = bool(media and self.extract and video and visual.media_id(video) == media)
-        except OSError:
-            available = False
+        video, status = self.t.resolve_media(data, self.training_dir, self.index)
+        if video and media and not data.get("visual_id") and not data.get("media_signature"):
+            if media not in (visual.media_id(video), visual.media_id(video, data.get("video"))):
+                video, status = None, "changed"
+        available = bool(media and self.extract and video)
+        if status != "ok":
+            self.counts["media_" + status] += 1
         if available:
             for i, w in enumerate(todo, 1):
                 self.check()
@@ -125,6 +125,14 @@ class Refiner:
         self.counts["missing"] += sum(visual.bounds(w) not in result for w in todo)
         return result
 
+    def blocked(self, path, w, label):
+        why = self.t.inference_conflict(w, label)
+        if why:
+            self.report.setdefault("blocked", []).append(dict(source=Path(path).name, start=w["start"],
+                end=w["end"], original=w["act"], label=label, reason=why))
+            self.counts[why] += 1
+        return why
+
     def validate(self):
         return calibrate(self.samples, self.check)
 
@@ -135,7 +143,11 @@ class Refiner:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             # Resolve legacy identity before computing a fallback grouping key.
-            media = self.memory.source(data, register=True)
+            media = self.memory.source(data)
+            if not media:
+                video, _ = self.t.resolve_media(data, self.training_dir, self.index)
+                if video:
+                    media = self.memory.source(data, register=True, resolved=video)
             data["fingerprint"] = self.t.stored_fingerprint(data)
             data["windows"] = [w for w in data["windows"] if w.get("source") == "manual"]
             records.append((data, media))
@@ -198,10 +210,8 @@ class Refiner:
             label = p["label"]
             rule = self.report["labels"].get(label, {})
             unknown = w["act"] == "unknown"
-            a = w.get("vlm") or {}
             if (label in self.t.IGNORE_DEFAULT or not rule.get("eligible") or p["margin"] < rule["margin"]
-                    or (not unknown and not rule["replace"]) or a.get("invalid")
-                    or "change" in str(a.get("reason", "")).lower()):
+                    or (not unknown and not rule["replace"]) or self.blocked(path, w, label)):
                 self.counts["deferred"] += 1
                 continue
             points = w.get("strokes", [])
@@ -215,13 +225,14 @@ class Refiner:
         return result
 
 
-def run(t, cache, output, memory, emit, extract=None, taste=None, adaptive=False):
+def run(t, cache, output, memory, emit, extract=None, taste=None, adaptive=False, training_dir=None):
     from types import SimpleNamespace
     if adaptive:
         from adaptive import Adaptive
         refiner = Adaptive(t, memory, emit, extract)
     else:
         refiner = Refiner(t, memory, emit, extract)
+    refiner.training_dir = training_dir
     emit("Learning from saved checks across all videos")
     t.build(SimpleNamespace(analyses=[str(cache)], out=str(output), min_confidence=.5, max_motifs=60,
                             ignore=None, taste=taste, summary_url="", summary_model="", model="", api_key="",

@@ -49,7 +49,7 @@ class Performance(unittest.TestCase):
         with patch.object(t, "grab_many", return_value=[b"test"]*4), patch.object(t, "vlm_query", side_effect=reply):
             self.assertEqual(t.query_window(args, "clip", 0, 3, None, t.DEFAULT_LABELS)["act"], "other")
 
-    def test_progress_is_per_video_and_ignores_cached_timings(self):
+    def test_progress_is_per_video_and_accounts_for_cached_timings(self):
         clock = [0.]
         with patch.object(ui, "emit") as report, patch.object(ui.time, "monotonic", side_effect=lambda: clock[0]):
             p = ui.VideoProgress(1, 500, "a.mp4")
@@ -62,7 +62,18 @@ class Performance(unittest.TestCase):
             p.begin(5, 468, *bounds[4], 1404.28)
             p.stage("Reading frames")
             info = report.call_args.kwargs["video"]
-            self.assertEqual((info["done"], info["analyzed"], info["seconds"], info["eta"]), (4, 3, 8, 464*8))
+            # One cache hit and three new intervals. ETA projects wall time across the actual mix.
+            self.assertEqual((info["done"], info["analyzed"], info["extra"]), (4, 3, 0))
+            self.assertEqual(info["seconds"], 6.0)
+            self.assertEqual(info["eta"], round(464 * (3 * 8 + .01) / 4))
+            for i in range(5, 26):
+                p.begin(i, 468, *bounds[i-1], 1404.28)
+                clock[0] += 8
+                p.complete(True)
+            p.begin(26, 468, *bounds[25], 1404.28)
+            p.stage("Reading frames")
+            info = report.call_args.kwargs["video"]
+            self.assertEqual((info["seconds"], info["eta"]), (8, (468-25)*8))
             p.begin(468, 468, *bounds[-1], 1404.28)
             p.complete(False)
             self.assertEqual(report.call_args.args[1], 100)

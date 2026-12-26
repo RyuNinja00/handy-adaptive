@@ -12,6 +12,33 @@ let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? '  (' + detail + ')' : ''}`); if (!ok) failed++; };
 const moving = (h, ms = 2000) => h.dev.cmds.some((c) => !c.rejected && c.t > h.now() - ms) || !!h.dev.hssp?.playing;
 
+// No partial category matches. Motion feedback and act requests are independent.
+{
+    const h = await boot({seed: 245, settings:{predictivePacing:false}});
+    const prompt = () => h.st.prompts.filter(Boolean).at(-1) || '';
+    h.message('<handy act="reverse-cowgirl" intensity="0.4"/>'); await h.advance(3000);
+    check('reverse has an independent starter profile', h.H.actEngine.intent.act === 'reverse_cowgirl');
+    h.H.feedback('nope'); await h.advance(1000);
+    const a = h.H.profile().acts.reverse_cowgirl;
+    check('motion rejection leaves category and transition scores alone', !a.score && !a.preferLess &&
+        !/usually skips|request less often/.test(prompt()) && !Object.keys(h.H.profile().actTrans).length);
+    h.H.feedback('lessAct'); await h.advance(1000);
+    check('category feedback is explicit', prompt().includes('request less often: reverse_cowgirl'));
+    h.st.extensionSettings.handy_adaptive.predictivePrompt = false;
+    h.H.feedback('love'); await h.advance(1000);
+    check('summary can be disabled independently', !prompt().includes('PREDICTIVE TASTE:'));
+    h.H.feedback('lessAct');
+    check('category choice toggles off', !a.preferLess);
+    const b = await boot({settings:{library: lib}});
+    b.message('<handy act="reverse_cowgirl"/>'); await b.advance(2500);
+    check('missing category never starts a different act', !b.H.actEngine.running);
+    b.message('<handy act="doggy" intensity="0.4"/>'); await b.advance(3000);
+    b.message('<handy act="dog" intensity="0.99"/>'); await b.advance(3000);
+    check('partial names do not change existing playback', b.H.actEngine.intent.intensity === .4);
+    b.message('<handy stop act="unavailable"/>'); await b.advance(2500);
+    check('stop wins over a missing act', !b.H.actEngine.running);
+}
+
 // 1. phrases join without dead beats (the fixture's "doggy" source contains no pauses at all)
 {
     const lim = { floor: 0, ceil: 100, maxVel: cap, minMs: 60 };
@@ -562,7 +589,7 @@ for (const transport of ['hdsp', 'hsp']) {
     check('a push with no finish eases off after a minute at the peak and tells the AI', !h.H.climax.active && h.H.active() && h.H.actEngine.intent.intensity === 0.6 && /CLIMAX PUSH ENDED WITHOUT A FINISH/.test(p));
     const h2 = await boot({ seed: 431, settings: { library: lib } });
     h2.message('<handy climax="30"/>'); await h2.advance(8000);
-    h2.message('<handy act="handjob" intensity="0.3"/>'); await h2.advance(12000);
+    h2.message('<handy act="doggy" intensity="0.3"/>'); await h2.advance(12000);
     check('a new instruction ends a climax push', !h2.H.climax.active && h2.H.actEngine.intent.intensity === 0.3 && !h2.H.actEngine.intent.climax);
     const h3 = await boot({ seed: 432, settings: { library: lib } });
     h3.message('<handy climax="30"/>'); await h3.advance(8000); h3.H.stop(); await h3.advance(40000);
@@ -759,7 +786,7 @@ for (const transport of ['hdsp', 'hsp']) {
     const p1 = h.st.prompts.filter(Boolean).pop();
     check('each character remembers the session: time, edges, and what made you finish', r.now.minutes >= 2 && r.now.edges === 1 && r.now.finishes === 1 && /signature move "Velvet Spiral"/.test(r.now.finishedWith[0]) && /SESSION MEMORY with Vex: This session so far: [^\n]*edged 1×, finished 1×/.test(p1), r.now.finishedWith[0]);
     await h.advance(4 * 3600e3);
-    h.message('<handy act="handjob" intensity="0.4"/>'); await h.advance(4000);
+    h.message('<handy act="doggy" intensity="0.4"/>'); await h.advance(4000);
     const p2 = h.st.prompts.filter(Boolean).pop();
     check('a later session starts fresh, and the last one is passed to the AI as a recap', r.recaps.length === 1 && r.now.finishes === 0 && /earlier sessions: [^\n]*finished 1× \(during blowjob, the signature move "Velvet Spiral"/.test(p2), (p2.match(/SESSION MEMORY[^\n]*/) || [''])[0].slice(0, 200));
 }
@@ -933,10 +960,10 @@ for (const [text, want] of [["I'm so close...", 'close'], ["I'm close to the doo
     f.H.feedback('close'); await f.advance(40000); f.H.feedback('close'); await f.advance(35000); f.H.feedback('close'); await f.advance(5000);
     const A = FS().items['w:her eyes on the camera'];
     check('a scene and focus are tracked: time watched, edges, time to the edge, tags read from the words', A && A.sec >= 115 && A.edges === 3 && A.toEdgeN === 3 && Math.abs(A.toEdge / A.toEdgeN - 38) < 6 && FS().items['t:eye contact'] && FS().items['s:pov blowjob'], A && `${Math.round(A.sec)} s, ${A.edges} edges, ~${Math.round(A.toEdge / A.toEdgeN)} s to the edge`);
-    f.message('<handy act="riding" intensity="0.4" scene="milf riding" watch="her thick thighs"/>'); await f.advance(30000);
+    f.message('<handy act="cowgirl" intensity="0.4" scene="milf riding" watch="her thick thighs"/>'); await f.advance(30000);
     f.H.feedback('love'); await f.advance(60000); f.H.feedback('love'); await f.advance(60000);
     f.message('<handy act="handjob" intensity="0.5" scene="handjob" watch="the sounds she makes"/>'); await f.advance(30000);
-    f.H.feedback('nope'); await f.advance(25000); f.H.feedback('nope'); await f.advance(25000);
+    f.H.feedback('lessScene'); await f.advance(25000); f.H.feedback('lessScene'); await f.advance(25000);
     f.message('<handy act="blowjob" intensity="0.8" watch="her eyes on the camera" scene="POV blowjob"/>'); await f.advance(50000);
     f.H.feedback('finish'); await f.advance(1000);
     const p = P();
@@ -969,7 +996,7 @@ for (const [text, want] of [["I'm so close...", 'close'], ["I'm close to the doo
     check('roulette: a new scene starts fast and is counted', r.H.actEngine.intent.intensity >= 0.7 && RG.scenes === 1 && /PORN ROULETTE — ON/.test(last(r)));
     const spin0 = r.st.replies; await r.advance(60000);
     check('roulette: the wheel spins on its timer and asks her for a new scene', r.st.replies > spin0 && /THE WHEEL SPINS/.test(last(r)));
-    r.message('<handy act="riding" scene="reverse cowgirl" watch="her ass bouncing"/>'); await r.advance(20000);
+    r.message('<handy act="reverse_cowgirl" scene="reverse cowgirl" watch="her ass bouncing"/>'); await r.advance(20000);
     r.H.feedback('close'); await r.advance(5000);
     r.message('<handy act="handjob" scene="oiled handjob" watch="her slick hands"/>'); await r.advance(5000);
     check('roulette: getting through a scene without edging counts, edging in one does not', RG.scenes === 3 && RG.survived === 1 && /scene 3 · survived 1/.test(RG.status()));
@@ -1084,7 +1111,7 @@ for (const [text, want] of [["I'm so close...", 'close'], ["I'm close to the doo
     check('secret: edging three times for one kind of woman makes her second best', !!cq.H.profile().secrets?.['second-best'] && /better than you will ever be/.test(last(cq)));
     check('cuckqueen: her arousal follows his', CQ.her >= 45 && /her \d+%/.test(CQ.status()), `her ${Math.round(CQ.her)}%`);
     cq.message('<handy act="doggy" intensity="0.5" woman="petite blonde" outfit="schoolgirl skirt" talk="worshipful"/>'); await cq.advance(90000);
-    cq.H.feedback('nope'); await cq.advance(20000); cq.H.feedback('nope'); await cq.advance(20000);
+    cq.H.feedback('lessScene'); await cq.advance(20000); cq.H.feedback('lessScene'); await cq.advance(20000);
     cq.message('<handy act="blowjob" intensity="0.8" woman="busty redhead" outfit="red lingerie" talk="degrading" watch="her eyes" scene="busty redhead POV"/>'); await cq.advance(40000);
     cq.H.feedback('finish'); await cq.advance(1000);
     check('after a finish the panel asks how big', cq.H.focus.lastFinish && !CQ.active && CQ.stats('cuckqueen').finished === 1);
@@ -1180,10 +1207,11 @@ for (const [text, want] of [["I'm so close...", 'close'], ["I'm close to the doo
     const msg = vs.message('<handy act="blowjob" intensity="0.6" search="milf black lace lingerie POV"/>Put this on.'); await vs.advance(2000);
     const m0 = vs.st.chat.at(-1).mes;
     check('a search tag becomes a link to Pornhub search results in the message and on the panel', /\[milf black lace lingerie pov \(Pornhub search\)\]\(https:\/\/www\.pornhub\.com\/video\/search\?search=milf\+black\+lace\+lingerie\+pov\)/.test(m0) && vs.H.videos.list.length === 1 && !/<handy/.test(m0), m0.slice(-140));
-    check('the AI is told how to suggest searches, adults only', /Suggestions: when it would help, add search=/.test(last(vs)) && /pics=/.test(last(vs)) && /never ages, "teen"/.test(last(vs)));
-    const bad = [['petite teen schoolgirl daddy', 'petite daddy'], ['18 year old babysitter', ''], ['hidden cam office upskirt', 'cam office'], ['drunk sleeping step sister', 'step'], ['young little daughter', ''], ['rough abuse forced', 'rough']];
-    const outs = bad.map(([q]) => vs.H.cleanQuery(q));
-    check('young-sounding, family and non-consent words are removed from every query', outs.every((o, i) => o === bad[i][1]), JSON.stringify(outs));
+    check('the AI is told how to suggest searches, adults only', /Suggestions: when it would help, add search=/.test(last(vs)) && /pics=/.test(last(vs)) && /consenting adult performers/.test(last(vs)));
+    const bad = ['teen schoolgirl', 'hidden cam office', 'young little daughter', 'forced', '17 years old'];
+    check('unsafe requests are skipped whole', bad.every(q => !vs.H.cleanQuery(q)));
+    const keep = ['little black dress', 'hidden zipper', 'tiny red bow', 'my wife', 'adult student', 'adult family reunion'];
+    check('ordinary descriptions survive', keep.every(q => vs.H.cleanQuery(q) === q));
     vs.message('<handy search="young teen"/>'); await vs.advance(1000);
     check('a query with nothing left makes no link', vs.H.videos.list.length === 1 && !/🔗/.test(vs.st.chat.at(-1).mes));
     vs.message('<handy search="redhead cowgirl" site="xvideos"/>'); await vs.advance(1000);
@@ -1192,7 +1220,7 @@ for (const [text, want] of [["I'm so close...", 'close'], ["I'm close to the doo
     check('the site can be chosen per tag or in settings', vs.H.videos.list.at(-2).url === 'https://www.xvideos.com/?k=redhead+cowgirl' && vs.H.videos.list.at(-1).url === 'https://xhamster.com/search/big+ass+thong');
     vs.st.extensionSettings.handy_adaptive.videoLinks = false;
     vs.message('<handy search="milf"/>Text.'); await vs.advance(1000);
-    vs.message('<handy pics="white cotton cheeky panties teen ass"/>Look.'); await vs.advance(1000);
+    vs.message('<handy pics="white cotton cheeky panties ass"/>Look.'); await vs.advance(1000);
     check('pics= becomes a filtered PornPics search link', /📷 \[white cotton cheeky panties ass \(PornPics search\)\]\(https:\/\/www\.pornpics\.com\/\?q=white\+cotton\+cheeky\+panties\+ass\)/.test(vs.st.chat.at(-1).mes), vs.st.chat.at(-1).mes.slice(-120));
     check('turned off: no video links and no video instructions', !/🔗/.test(vs.st.chat.at(-1).mes) && !/add search=/.test(last(vs)));
     vs.st.extensionSettings.handy_adaptive.picLinks = false;

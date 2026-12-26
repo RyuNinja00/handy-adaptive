@@ -19,9 +19,9 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
 
 
-def media_id(video):
+def media_id(video, original=None):
     st = os.stat(video)
-    return digest([os.path.normcase(os.path.abspath(video)), st.st_size, st.st_mtime_ns])
+    return digest([os.path.normcase(os.path.abspath(original or video)), st.st_size, st.st_mtime_ns])
 
 
 def bounds(w):
@@ -156,7 +156,7 @@ class Memory:
                 "SELECT a,b,x FROM features WHERE version=? AND media=?", (self.version,media))
                 if len(x)==BITS//8}
 
-    def source(self, data, register=False):
+    def source(self, data, register=False, resolved=None):
         if data.get("visual_id"):
             return data["visual_id"]
         video = data.get("video", "")
@@ -165,15 +165,15 @@ class Memory:
             row = db.execute("SELECT media FROM sources WHERE id=?", (key,)).fetchone()
             if row:
                 return row[0]
-            if register and video:
+            if register and (resolved or video):
                 try:
-                    media = media_id(video)
+                    media = media_id(resolved or video)
                 except OSError:
                     return None
                 db.execute("INSERT OR IGNORE INTO sources VALUES(?,?)", (key, media))
                 return media
 
-    def fit(self, analyses, extract=None):
+    def fit(self, analyses, extract=None, resolver=None):
         # Always rebuild from current manual rows. Removing a check removes its training vote.
         samples, missing, seen = [], 0, set()
         records = []
@@ -185,21 +185,30 @@ class Memory:
                     rows[w["act"]].append(w)
             if not rows:
                 continue
-            video = data.get("video", "")
-            media = self.source(data, register=bool(extract))
-            group = data.get("fingerprint") or digest(os.path.normcase(video))
-            if media:
-                group = self.sources.setdefault(media, group)
-            if extract and video:
+            media = self.source(data)
+            features = self.features(media)
+            original = data.get("video", "")
+            group = data.get("fingerprint") or digest(os.path.normcase(original))
+            limit = LIMIT if data.get("visual_id") else LEGACY_LIMIT
+            # No SMB directory scan or file open when all selected descriptors are cached.
+            video = ""
+            if extract and any(bounds(w) not in features for ws in rows.values() for w in spread(ws, limit)):
                 try:
-                    if media != media_id(video):
-                        video = ""  # do not associate replacement media with old labels
+                    video = (resolver(data) if resolver else original) or ""
+                    if video and not media:
+                        media = self.source(data, register=True, resolved=video)
+                        features = self.features(media)
+                    if video and not resolver and media_id(video) != media:
+                        video = ""
+                    if video and resolver and not data.get("visual_id") and not data.get("media_signature"):
+                        if media not in (media_id(video), media_id(video, original)):
+                            video = ""
                 except OSError:
                     video = ""
-            features = self.features(media)
+            if media:
+                group = self.sources.setdefault(media, group)
             for act, ws in rows.items():
                 # Spread old examples across the video. A split needs its own exact feature.
-                limit = LIMIT if data.get("visual_id") else LEGACY_LIMIT
                 for w in spread(ws, limit):
                     key = bounds(w)
                     if (group, key) in seen:

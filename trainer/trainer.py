@@ -1260,6 +1260,8 @@ def relabel(a, rows):
         for s, e in zip(cuts, cuts[1:]):
             row = best_row(rows, s, e)
             prev = ow.get("vlm")
+            if prev and "notes" not in prev:
+                prev = dict(prev, notes="")
             if len(cuts) == 2:
                 if not row and ow.get("source") != "manual":
                     out.append(ow)
@@ -1339,7 +1341,7 @@ def recover_saved(cache, sid):
         if answer and answer["act"] == "oral_unspecified" and answer is not w.get("vlm"):
             if not recovered:
                 backup_analysis(path, data)
-            label_window(w, answer, None)
+            label_window(w, dict(answer,saved_contact=True), None)
             recovered += 1
     if recovered:
         write_json(path, data, separators=(",", ":"))
@@ -1401,6 +1403,9 @@ def retry_unknowns(args, sid):
     if len(ext) < 2:
         raise ValueError("Missing saved script points. Use Recheck with the original script.")
     backup_analysis(path, data)
+    import uuid
+    batch = uuid.uuid4().hex
+    data["last_retry"] = batch
     if not data.get("media_signature"):
         data["media_signature"] = media_signature(video)
     try:
@@ -1417,6 +1422,7 @@ def retry_unknowns(args, sid):
                 if answer["act"] not in IGNORE_DEFAULT and answer["confidence"] >= .6:
                     answer.update(vision_key=resume_key, retry_model=args.model)
                     label_window(w, answer, None)
+                    w["recovered_batch"] = batch
                     resolved += 1
                 else:
                     # Record a valid new unknown if the former evidence belongs to an old boundary.
@@ -2196,7 +2202,7 @@ def attention(seg, norms, acts):
         why.append("Retry • " + seg["retry_reason"])
     if seg.get("source") != "manual" and (seg.get("vlm") or {}).get("personal_route"):
         why.append("Local visual match • skipped LM Studio")
-    if seg.get("source") != "manual" and (seg.get("vlm") or {}).get("retry_model"):
+    if recovered(seg):
         why.append("Recovered on retry")
     if seg.get("source") in (None, "none") or act == "unknown":
         why.append("not labelled")
@@ -2216,7 +2222,7 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    for filename in ("motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
+    for filename in ("motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
         try:
             with open(os.path.join(root, filename), encoding="utf-8") as f:
                 for e in json.load(f).get("acts", {}).values():
@@ -2244,7 +2250,49 @@ def taste_marks(source_id, root):
     return sorted(marks, key=lambda m: m["start"])
 
 
-def review_segments(windows, longest=30.0):
+def recovered(w):
+    # A retry can refresh an invalidated unknown without resolving it.
+    a = w.get("vlm") or {}
+    return bool(w.get("source") == "vlm" and a.get("retry_model") and not a.get("saved_contact") and not a.get("invalid")
+                and a.get("act") == w.get("act") and w.get("act") not in IGNORE_DEFAULT
+                and w.get("confidence",0) >= .6 and not provisional(w))
+
+
+def analysis_stamp(cache):
+    files = []
+    for sid,path in analysis_files(str(cache)).items():
+        st = os.stat(path)
+        files.append((sid,st.st_size,st.st_mtime_ns))
+    return hashlib.sha256(json.dumps(files).encode()).hexdigest()
+
+
+def review_hints(cache,sid):
+    hints = {}
+    try:
+        with open(os.path.join(cache,"personal-review.json"),encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("stamp") == analysis_stamp(cache):
+            for h in saved["videos"].get(sid,[]):
+                hints[h["start"],h["end"]] = h
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
+    return hints
+
+
+def adaptive_changes(cache, sid):
+    """Only surface decisions tied to the same cache revision and original row."""
+    try:
+        with open(os.path.join(cache,"adaptive.json"),encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("stamp") == analysis_stamp(cache):
+            return {(d["start"],d["end"]): d for d in saved.get("decisions", [])
+                    if d.get("source")==sid+".analysis.json"}
+    except (OSError,ValueError,KeyError,TypeError):
+        pass
+    return {}
+
+
+def review_segments(windows, longest=30.0, separate=()):
     """Rows for the review page: like merge_windows, but a row also breaks where the label's source or the
     model's certainty changes, and no row is longer than `longest` seconds, so nothing gets buried."""
     groups = []
@@ -2252,7 +2300,10 @@ def review_segments(windows, longest=30.0):
         key = (w["act"], w.get("source"), legacy_risk(w), w.get("source") == "vlm" and w.get("confidence", 1) < 0.6,
                (w.get("vlm") or {}).get("reason"), (w.get("vlm") or {}).get("candidate"))
         g = groups[-1] if groups else None
-        if (g and not evidence_text(w) and not evidence_text(g[1][-1]) and g[0] == key
+        if (g and not recovered(w) and not recovered(g[1][-1])
+                and (w["start"],w["end"]) not in separate
+                and (g[1][-1]["start"],g[1][-1]["end"]) not in separate
+                and not evidence_text(w) and not evidence_text(g[1][-1]) and g[0] == key
                 and abs(g[1][-1]["end"] - w["start"]) < 0.05 and w["end"] - g[1][0]["start"] <= longest):
             g[1].append(w)
         else:
@@ -2321,9 +2372,20 @@ def review_data(cache, training_dir, root, sid, memory=None):
     if context or any(w.get("act") == "oral_unspecified" or broad_suggestion(w) for w in a["windows"]):
         acts.setdefault("oral_unspecified", {"description": "Oral contact with mixed or unresolved depth.", "builtin": True})
     segs = []
-    for g in review_segments(a["windows"]):
+    hints = review_hints(cache,sid)
+    adaptive = adaptive_changes(cache,sid)
+    for g in review_segments(a["windows"], separate=hints.keys() | adaptive.keys()):
+        correction = adaptive.get((g["start"],g["end"]))
+        if correction and (g.get("source")=="manual" or g["act"]!=correction["original"]):
+            correction = None
+        hint = hints.get((g["start"],g["end"]))
+        if hint and (g.get("source")=="manual" or g["act"]!=hint["current"]):
+            hint = None
         segs.append({"start": g["start"], "end": g["end"], "act": g["act"], "confidence": round(g.get("confidence", 0), 2),
                      "source": g.get("source"), "notes": g.get("notes", ""), "position": g.get("position", ""),
+                     "recovered": recovered(g), "lastRetry": recovered(g) and
+                         bool(a.get("last_retry") and a["last_retry"]==g.get("recovered_batch")),
+                     "learned": hint, "adaptive": correction and correction["label"],
                      "unknownReason": unknown_reason(g), "broad": broad_suggestion(g) or context.get((g["start"], g["end"])),
                      "motion": describe(g.get("features")), "evidence": evidence_text(g), "attention": attention(g, norms, acts)})
     features = {}
@@ -2343,7 +2405,7 @@ def review_data(cache, training_dir, root, sid, memory=None):
                         g["attention"].append("Check visual suggestion · " + conflict.replace("_", " "))
     shortlist(segs, features)
     video, status = resolve_media(a, training_dir)
-    return {"id": sid, "mediaError": MEDIA_ERRORS.get(status), "name": os.path.basename(a.get("video", sid)), "video": bool(video),
+    return {"id": sid, "hasBatch": bool(a.get("last_retry")), "mediaError": MEDIA_ERRORS.get(status), "name": os.path.basename(a.get("video", sid)), "video": bool(video),
             "playable_guess": bool(video) and video.lower().endswith((".mp4", ".m4v", ".webm", ".mov", ".mkv")),
             "window": a.get("window", 10.0), "complete": a.get("complete", True), "reviewed": a.get("reviewed"),
             "learning": memory.report if memory else None,
@@ -2367,6 +2429,7 @@ def review_list(cache, training_dir):
                     "reviewed": a.get("reviewed"), "complete": a.get("complete", True),
                     "minutes": round((a["windows"][-1]["end"] - a["windows"][0]["start"]) / 60, 1) if a["windows"] else 0,
                     "unknown": sum(retryable(w) for w in a["windows"]),
+                    "recovered": sum(recovered(w) for w in a["windows"]),
                     "recoverable": sum(retryable(w) and not provisional(w) and preserve_contact(w.get("vlm")) is not w.get("vlm")
                                        for w in a["windows"]),
                     "unsure": sum(1 for g in segs if g.get("source") == "vlm" and g.get("confidence", 1) < 0.6)})
@@ -2428,10 +2491,10 @@ class ReviewServer:
                 self.send_header("X-Frame-Options", "DENY")
                 for k, v in (extra or {}).items():
                     self.send_header(k, v)
-                self.end_headers()
                 try:
+                    self.end_headers()
                     self.wfile.write(data)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
             def do_GET(self):
@@ -2447,6 +2510,8 @@ class ReviewServer:
                     if u.path in ("/", "/index.html"):
                         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "review.html"), "rb") as f:
                             return self.send(200, f.read(), "text/html; charset=utf-8")
+                    if desktop and parts == ["api","learning"]:
+                        return self.send(200, dict(refreshing=desktop.refreshing,background=desktop.background))
                     if parts[:2] == ["api", "videos"]:
                         return self.send(200, review_list(srv.cache, srv.training_dir))
                     if parts[:2] == ["api", "video"] and len(parts) == 3:
@@ -2485,8 +2550,8 @@ class ReviewServer:
                 self.send_header("Content-Length", str(end - start + 1))
                 if rng:
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                self.end_headers()
                 try:
+                    self.end_headers()
                     with open(path, "rb") as f:
                         f.seek(start)
                         left = end - start + 1
@@ -2496,7 +2561,7 @@ class ReviewServer:
                                 break
                             self.wfile.write(chunk)
                             left -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                     pass
 
             def do_POST(self):
@@ -2520,7 +2585,8 @@ class ReviewServer:
                         new = save_review(srv.cache, parts[2], body.get("rows", []))
                         if desktop:
                             desktop.learn()
-                        return self.send(200, {"ok": True, "new_acts": new,
+                            desktop.queue_learning()
+                        return self.send(200, {"ok": True, "new_acts": new, "refreshing": bool(desktop and desktop.refreshing),
                             "video": review_data(srv.cache, srv.training_dir, srv.root, parts[2],
                                                  getattr(desktop, "memory", None))})
                     if parts[:2] == ["api", "acts"]:

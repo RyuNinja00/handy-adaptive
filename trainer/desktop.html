@@ -58,7 +58,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.24.0</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.25.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>New videos? Start with step 1. Saved reviews? Go straight to step 4. Keep the launcher open.</p>
@@ -99,6 +99,7 @@ details select{flex-basis:200px}
 </section>
 <p id="feedback" role="alert" class="warning"></p>
 <div id="status" hidden><div class="spread"><div role="status" id="message"></div><button id="stop" hidden>Stop &amp; save</button></div><progress id="progress" max="100" aria-label="Current video progress"></progress>
+<button id="reviewRetry" hidden class="pad">Review recovered intervals</button>
 <div id="videoDetail" hidden>
 <div class="spread"><strong id="intervals"></strong><span id="timing" class="small"></span></div>
 <p id="phase" class="small"></p><p id="speed" class="small"></p>
@@ -108,29 +109,40 @@ details select{flex-basis:200px}
 <div class="row"><button id="review" disabled>Review labels</button></div></div>
 <p class="small pad">Save a few checks in Review labels, then return here. Try Quick review for up to 12 varied examples per video.</p>
 <section class="block" id="learning" hidden>
-<div class="spread"><strong>Saved examples</strong><button id="learn" hidden>Fill missing examples</button></div>
+<div class="spread"><strong>Saved examples · quick review</strong><button id="learn" hidden>Fill missing examples</button></div>
 <p id="examples" class="small"></p><p id="learnStatus" class="small"></p>
 <div class="refine pad">
-<div class="spread"><strong>Personal library</strong><button class="primary" id="refine" disabled>Refine from saved labels</button></div>
+<div class="spread"><strong>Personal classifier · 0.25</strong><button class="primary" id="personal" disabled>Build personal library</button></div>
+<p class="small pad">Start with your cache. Learn from checked labels, compare across videos and suggest matches within each video. Writes motion_library.personal.json separately. No LM Studio needed.</p>
+<label class="pad" style="display:block"><input type="checkbox" id="dense"> Read richer frame features from original videos</label>
+<p class="small">Optional slower pass. Reads four frames per relevant interval and caches them as local features. Stop and resume with the same option.</p>
+<label class="pad" style="display:block"><input type="checkbox" id="auto" checked> Refresh suggestions in the background after saving checks</label>
+<p class="small">Applies when you build the personal library. Rebuild to update the export.</p>
+<p id="background" class="small" role="status"></p>
+<div class="pad"><strong>Earlier refinement modes · compare results</strong></div>
+<div class="spread"><strong>0.24</strong><button id="refine" disabled>Refine from saved labels</button></div>
 <p class="small pad">One click learns from your checks, revisits unknowns and existing predictions, then builds a separate library. Includes saved consensus evidence. No LM Studio needed.</p>
 <label class="pad" style="display:block"><input id="adaptive" type="checkbox">Adaptive matching · separate experimental library</label>
 <p class="small">Compare different camera views across videos, check specific correction pairs and fill short gaps between matching manual checks. Includes a focused review list.</p>
 <p class="small pad" id="readyHint"></p>
 <div id="report" hidden class="pad">
-<strong>Last refinement</strong>
+<strong id="reportTitle">Last refinement</strong>
+<p class="small" id="featureSummary"></p>
 <div id="totals" class="stats pad"></div>
 <div id="auditBox" hidden>
 <p class="small pad" id="audit"></p>
+<details class="pad" id="diagnostics"><summary>Results by category</summary>
+<div id="perLabel" class="small"></div></details>
 <details id="tasks" class="pad"><summary id="taskCount"></summary>
-<p class="small">Optional checks from the last pass. Open a time, watch the interval and save any checks. Run adaptive matching again to refresh.</p>
+<p class="small">Optional checks from the last pass. Open a time, watch the interval and save any checks. Rebuild to refresh this list.</p>
 <div id="queue" class="pad"></div></details></div>
 <p id="coverage" class="small pad"></p>
 <details class="pad"><summary>Which labels can run automatically?</summary>
-<p class="small">Each label needs at least 20 distinct time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.</p>
+<p class="small" id="requirements">Each label needs at least 20 distinct time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.</p>
 <div id="rules"></div>
 <p class="small pad">Local decision log · handy_cache/<span id="logName">refinement.json</span></p></details>
 </div></div>
-<details class="pad"><summary>Review suggestions · accuracy on held-out videos</summary>
+<details class="pad"><summary>Earlier visual memory · review suggestions on held-out videos</summary>
 <p class="small" id="metrics"></p><p class="small" id="comparison"></p>
 <p class="small">Each test excludes the entire video from learning. Checked examples can favor difficult scenes. A missing suggestion counts as a miss.</p>
 <p class="small" id="labelCounts"></p></details>
@@ -173,7 +185,10 @@ function duration(seconds){
 function learning(busy){
   const r=state.learning||{}, eligible=r.eligible||[];
   $("jump").hidden=$("learning").hidden=!state.cache;
-  $("adaptive").disabled=busy;
+  $("adaptive").disabled=$("auto").disabled=$("dense").disabled=busy;
+  $("personal").disabled=busy||!state.cache||!state.device;
+  $("background").textContent=state.background||"";
+  $("reviewRetry").hidden=busy||!state.retry_video;
   $("refine").textContent=$("adaptive").checked?"Build adaptive library":"Refine from saved labels";
   $("refine").disabled=busy||!state.cache||!state.device;
   $("readyHint").textContent=!state.device?"Install the local classifier using Advanced options → Repair / switch.":
@@ -181,30 +196,61 @@ function learning(busy){
   const report=state.refinement;
   $("report").hidden=!report;
   if(report){
-    const c=report.counts;
+    const c=report.counts, f=report.features||{};
+    $("reportTitle").textContent=report.stale?"Rebuild to refresh this earlier report":
+       report.personal?"Last personal library build":"Last refinement";
+    $("featureSummary").textContent=report.personal?
+       report.fitted+" training rows in the full model · "+(f.dense||0)+" rich · "+(f.compact||0)+" compact · "+(f.evidence||0)+" evidence only among usable checks. "+
+       (c.suggestions||0)+" review suggestions. "+(c.bridged||0)+" gaps filled between matching checks. "+
+       (c.conflicting_checks?c.conflicting_checks+" conflicting duplicate checks excluded. ":"")+
+       (c.missing_checks?c.missing_checks+" checks lack features. Select richer frame features with the videos connected. ":"")+
+       (c.frame_failures?c.frame_failures+" frame reads failed. Check playback and the selected folder. ":"")+
+       (!report.examples?"No usable checks yet. Save checks or read richer features. The library still includes saved labels and consensus.":""):"";
+    $("requirements").textContent=report.personal?
+       "At least 10 distinct 12-second blocks across two independent sources, 95% correct overall and 90% in each source. Revising a prediction needs five correct examples of that correction across two sources. Same-video suggestions need your review.":
+       "Each label needs at least 20 distinct time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.";
     $("auditBox").hidden=!report.adaptive;
-    $("logName").textContent=report.adaptive?"adaptive.json":"refinement.json";
+    $("logName").textContent=report.personal?"personal.json":report.adaptive?"adaptive.json":"refinement.json";
     if(report.adaptive){
       const a=report.audit;
       $("audit").textContent=(c.bridged||0)+" short gaps filled. "+(a.tested?
         "On "+a.tested+" checked examples from videos excluded from both training and threshold selection, visual rules alone changed "+a.changed+" decisions. Correct before and after · "+a.before+" → "+a.after+". Fixed "+a.gained+" · lost "+a.lost+" · unresolved "+a.unresolved+".":
         "A separate accuracy comparison needs four distinct checked sources and usable original predictions. No accuracy estimate yet.");
+      if(report.personal){
+        $("audit").textContent=a.tested?
+          "Across-video rules tested independently on "+a.tested+" checked intervals. Correct "+a.before+" → "+a.after+". Changed "+a.changed+", including "+a.gained+" fixes and "+a.accepted_errors+" incorrect changes ("+a.lost+" previously correct). Left unchanged "+a.abstained+". Still unknown "+a.unresolved+".":
+          "Independent evaluation needs at least three sources with usable checks and prior predictions. Same-video matches remain available for review.";
+      }
+      const details=$("perLabel");
+      details.replaceChildren();
+      $("diagnostics").hidden=!Object.keys(a.per_label||{}).length&&!report.personal;
+      if(report.personal){
+        details.append("Classifier alone · test proposals before export rules");
+        for(const [label,m] of Object.entries(report.proposals||{})){
+          const line=document.createElement("div");
+          line.textContent=label+" · "+m.correct+" correct among "+m.predicted+" proposals · "+m.actual+" checked";
+          details.append(line);
+        }
+      }
+      if(a.tested)details.append("Original predictions after applying validated rules");
       for(const [label,m] of Object.entries(a.per_label||{})){
         const pct=n=>n?Math.round(100*m.correct/n)+"%":"—";
         const row=document.createElement("div");
         row.textContent=label+" · precision "+pct(m.predicted)+" ("+m.correct+"/"+m.predicted+") · recall "+pct(m.actual)+" ("+m.correct+"/"+m.actual+")";
-        $("audit").append(row);
+        details.append(row);
       }
-      const sparse=Object.entries(report.support).filter(([name,n])=>n<3).sort((a,b)=>a[1]-b[1]);
-      if(sparse.length)$("audit").append(" For more coverage, check these labels in other videos · "+sparse.slice(0,4).map(([name,n])=>name+" ("+n+"/3 sources)").join(", ")+".");
+      const need=report.personal?2:3;
+      const sparse=Object.entries(report.support).filter(([name,n])=>n<need).sort((a,b)=>a[1]-b[1]);
+      if(sparse.length)$("audit").append(" For more coverage, check these labels in other videos · "+sparse.slice(0,4).map(([name,n])=>name+" ("+n+"/"+need+" sources)").join(", ")+".");
       $("taskCount").textContent="Suggested checks · "+report.queue.length;
-      $("tasks").hidden=!report.queue.length;
+      $("tasks").hidden=!!report.stale||!report.queue.length;
       $("queue").replaceChildren();
       for(const q of report.queue){
         const row=document.createElement("p"), a=document.createElement("a");
         a.href="/?"+new URLSearchParams({v:q.video,at:q.start});a.target="_blank";a.rel="noopener";
         a.textContent=q.video+" · "+Math.floor(q.start/60)+":"+String(Math.floor(q.start%60)).padStart(2,"0");
         row.append(a," · "+q.current+(q.candidate?" vs "+q.candidate:" · unresolved"));
+        if(q.reason)row.append(" · "+q.reason.replaceAll("_"," "));
         $("queue").append(row);
       }
     }
@@ -218,6 +264,14 @@ function learning(busy){
       "More examples needed. Check at least two different labels across several unrelated videos. ")+
       (report.eligible.length?report.eligible.length+" labels qualified. ":"No cross-video rules qualified yet. Saved consensus still applies. ")+
       (c.deferred||0)+" strong disagreements left unchanged. "+(c.missing?c.missing+" missing features. Reconnect the original videos and refine again.":"");
+    if(report.personal){
+      $("coverage").textContent=report.offered?
+        report.correct+" correct among "+report.offered+" proposed labels from "+report.tested+" held-out checks before export rules. ":
+        "No cross-video proposals passed the initial score cutoff. ";
+      $("coverage").append(report.eligible.length+" labels qualified for automatic changes. ");
+      const reasons=Object.entries(report.reasons).sort((a,b)=>b[1]-a[1]);
+      $("coverage").append(reasons.map(([k,n])=>k.replaceAll("_"," ")+" "+n).join(" · "));
+    }
     for(const [reason,n] of Object.entries(c)){
       if(/^(media_|activity_change|chest_|depth_|position_|contact_|specialist_|invalid_)/.test(reason))
         $("coverage").append(" · "+reason.replaceAll("_"," ")+" "+n);
@@ -226,14 +280,14 @@ function learning(busy){
     for(const [label,r] of Object.entries(report.labels)){
       const line=document.createElement("p");line.className="small";
       line.textContent=label+" · "+r.hits+"/"+r.blocks+" correct across "+r.sources+" sources · "+
-        (r.replace?(r.replace_from?"Can revise "+r.replace_from.join(", "):"Fill and revise"):r.eligible?"Fill unknowns":"Needs more evidence");
+        (report.personal?"score gap "+r.margin+" · ":"")+(r.replace?(r.replace_from?"Can revise "+r.replace_from.join(", "):"Fill and revise"):r.eligible?"Fill unknowns":"Needs more evidence");
       $("rules").append(line);
     }
   }
   $("learn").hidden=!r.missing||!state.device;
   $("learn").disabled=busy;
   const count=(n,word)=>(n||0)+" "+word+(n===1?"":"s");
-  $("examples").textContent=[count(r.examples,"checked example"),count(r.videos,"video"),
+  $("examples").textContent=[count(r.examples,"sampled example"),count(r.videos,"video"),
     count(Object.keys(r.labels||{}).length,"label")].join(" · ");
   $("learnStatus").textContent=state.learning_error||(r.missing?
     count(r.missing,"example")+" need"+(r.missing===1?"s":"")+" frames. Read them now or automatically at the next training run. Keep the original videos accessible.":
@@ -339,6 +393,7 @@ async function refresh(first=false){
     if(first){
       $("folder").value=s.prefs.folder||"";
       preferred=s.prefs.model||"";
+      $("auto").checked=s.auto!==false;
       $("fast").checked=s.prefs.fast===true;
       $("shortcut").checked=s.prefs.shortcut===true;
       $("consensus").checked=s.prefs.consensus===true;
@@ -348,7 +403,7 @@ async function refresh(first=false){
     const finished=state.busy&&!s.busy;
     state=s;render();
     if(finished&&$("resolve").open)listVideos();
-    if(state.busy)timer=setTimeout(()=>refresh(),800);
+    if(state.busy||state.refreshing)timer=setTimeout(()=>refresh(),800);
     if(first)connect();
   }catch(e){
     if(id!==refreshID)return;
@@ -361,19 +416,19 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!pending)
 window.addEventListener("focus",()=>{if(!pending&&!state.busy&&state.cache)refresh()});
 async function run(action){
   if(pending)return;
-  if(action==="refine")$("status").scrollIntoView({block:"center"});
+  if(action==="refine"||action==="personal")$("status").scrollIntoView({block:"center"});
   if(action==="repair"&&!confirm("Install or repair the selected classifier and video tools? This may download several GB."))return;
   if(action==="benchmark"&&!state.device&&!confirm("Install the classifier before benchmarking? This may download several GB."))return;
   pending=true;warn("");render();
   try{
-    await request(action,{adaptive:$("adaptive").checked,consensus:$("consensus").checked,shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
+    await request(action,{auto:$("auto").checked,dense:$("dense").checked,adaptive:$("adaptive").checked,consensus:$("consensus").checked,shortcut:$("shortcut").checked,sid:$("savedVideo").value,install:true,folder:$("folder").value,model:$("model").value,key:$("key").value,
        window:$("window").value,fast:$("fast").checked,recheck:$("recheck").checked,device:$("device").value});
     await refresh();
     if(action==="recover")await listVideos();
     if(action!=="stop")$("status").scrollIntoView({block:"nearest"});
   }catch(e){warn(e)}finally{pending=false;render()}
 }
-for(const id of ["train","build","benchmark","repair","stop","learn","refine"])$(id).onclick=()=>run(id);
+for(const id of ["train","build","benchmark","repair","stop","learn","refine","personal"])$(id).onclick=()=>run(id);
 for(const id of ["window","model","fast","recheck","consensus","adaptive"])$(id).oninput=render;
 function folderNote(message,kind=""){
   $("folderResult").textContent=message;
@@ -402,12 +457,14 @@ $("browse").onclick=async()=>{
   catch(e){warn(e)}finally{render()}
 };
 $("show").onclick=()=>request("show").catch(warn);
-$("review").onclick=async()=>{
+$("review").onclick=()=>openReview("/");
+$("reviewRetry").onclick=()=>openReview("/?"+new URLSearchParams({v:state.retry_video,filter:"latest"}));
+async function openReview(url){
   const tab=window.open("about:blank","_blank");
   if(tab)tab.opener=null;
   try{await request("review-folder",{folder:$("folder").value})}
   catch(e){folderNote(e.message,"warning")}
-  if(tab)tab.location.replace("/");
+  if(tab)tab.location.replace(url);
   else warn("Allow a new tab for Review labels and try again.");
 };
 $("quit").onclick=async()=>{

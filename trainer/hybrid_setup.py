@@ -42,7 +42,7 @@ def install(device, execute=run, progress=print):
     execute(PY, "-m", "pip", "install", "--upgrade", "pip")
     execute(PY, "-m", "pip", "install", "--index-url", "https://download.pytorch.org/whl/" + index,
         "torch==2.10.0+" + index, "torchvision==0.25.0+" + index)
-    execute(PY, "-m", "pip", "install", "timm==1.0.32", "safetensors>=0.5.3", "pillow>=11", "imageio-ffmpeg==0.6.0")
+    execute(PY, "-m", "pip", "install", "numpy>=1.26,<3", "timm==1.0.32", "safetensors>=0.5.3", "pillow>=11", "imageio-ffmpeg==0.6.0")
     progress("3/4   Downloading and verifying the two model files")
     execute(PY, CHECK, "--download")
     progress("4/4   Checking the classifier with a test image")

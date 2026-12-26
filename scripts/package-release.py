@@ -31,7 +31,7 @@ package("handy-adaptive-marinara.zip", [(p.relative_to(marinara).as_posix(), p)
                                         for p in marinara.rglob("*") if p.is_file()])
 desktop = ["Start Trainer.bat", "START HERE.txt", "trainer/desktop.html", "trainer/desktop.py"]
 paths = desktop + ["index.js", "synth.js", "charstyle.js", "style.css", "manifest.json", "README.md",
-         "TRAINING.md", "Hybrid.bat", "trainer/hybrid_setup.py", "trainer/hybrid.py", "trainer/specialist.py", "trainer/visual.py", "trainer/refine.py", "trainer/adaptive.py",
+         "TRAINING.md", "Hybrid.bat", "trainer/hybrid_setup.py", "trainer/hybrid.py", "trainer/specialist.py", "trainer/visual.py", "trainer/refine.py", "trainer/adaptive.py", "trainer/personal.py",
          "Train.bat", "Recheck.bat", "Benchmark.bat", "train.command", "trainer/trainer.py", "trainer/review.html",
          "docs/USER_GUIDE.md", "docs/MARINARA.md"]
 package(f"handy-adaptive-v{version}.zip", [("handy-adaptive/" + p, root / p) for p in paths])

@@ -1,19 +1,19 @@
 # Handy Adaptive handoff
 
-**25 December 2026 · v0.24.0 development branch · Windows trainer and extensions**
+**25 December 2026 · v0.25.0 development branch · Windows trainer and extensions**
 
 ## Current downloads
 
 | Installation | Package and next step |
 | --- | --- |
 | Marinara | [Handy Adaptive ZIP](../dist/handy-adaptive-marinara.zip) · [Install](MARINARA.md#step-2-import-the-extension) or [update in place](MARINARA.md#updating). Approve the fingerprint and reload all tabs. |
-| SillyTavern | [Extension and full trainer](../dist/handy-adaptive-v0.24.0.zip) · [Install the extension](../README.md#install-sillytavern). |
+| SillyTavern | [Extension and full trainer](../dist/handy-adaptive-v0.25.0.zip) · [Install the extension](../README.md#install-sillytavern). |
 | Windows trainer | [Trainer ZIP](../dist/handy-adaptive-trainer.zip) · [Keep your existing training data](#start-here). |
 | Optional trainer on Unraid | [Trainer installation](DOCKER.md) · This container is independent of Chroma’s photo worker. |
 
 ### Development branch
 
-`dev/trainer-context-024` starts at [af05ceb](https://github.com/RyuNinja00/handy-adaptive/commit/af05ceb9a75b396aab9b6dd2c28b8efa555058a7). See [behavior and rollback](BEHAVIOR.md) for the media resolver, evidence checks, progress, feedback, picture handling and compatibility limits. Copy the training data before trying this build. Check the trainer version and the selected folder before opening Review labels. No new model weights are necessary.
+`dev/trainer-learning-025` starts at [c1dd461](https://github.com/RyuNinja00/handy-adaptive/commit/c1dd46167a98438fa39234a7f5c628c130b4a44f) on the 0.24.0 development line. See [the upgrade guide](../TRAINING.md#personal-classifier) and [behavior and rollback](BEHAVIOR.md). Start with a cache-only build. The desktop worker needs NumPy and reuses the existing specialist weights for optional local embeddings. The launcher stays standard-library-only. Never publish owner caches. Run the personal tests with NumPy installed. The browser fixture checks 62 recoveries among 168 intervals and verifies that the preview does not overwrite the library.
 
 ### What reached main
 
@@ -34,7 +34,7 @@ The objective is to reduce the number of intervals the owner needs to review whi
 ## Start here
 
 - [Download the Windows trainer](../dist/handy-adaptive-trainer.zip) while signed in. Close the old launcher, back up the installation and copy the extracted **Handy Trainer** contents into the existing folder alongside **Start Trainer.bat**. Keep `handy_cache`, `.hybrid`, profiles, labels and prior libraries. A second nested installation can look like lost training.
-- Open **Start Trainer.bat** on the Windows PC and confirm 0.24.0. Keep the launcher open. Local folders, mapped drives and UNC paths are supported. Use **Check folder** before running a batch. Reconnect the share in Explorer if needed.
+- Open **Start Trainer.bat** on the Windows PC and confirm 0.25.0. Keep the launcher open. Local folders, mapped drives and UNC paths are supported. Use **Check folder** before running a batch. Reconnect the share in Explorer if needed.
 - **Existing training** — Go straight to step 4. Save any review edits, select **Adaptive matching** and click **Build adaptive library**. This experiment is off by default. It uses the installed local classifier. LM Studio can be off. Keep original media accessible for missing features. A populated cache avoids repeated work. If only one video has checks, short gaps can still qualify. General visual corrections need evidence from more videos.
 - **New pairs** — Run a vision model in LM Studio. Check Developer → Status → Running and the local OpenAI-compatible API on port 1234. The internal llama.cpp port can give a misleading 401. Check `/v1/models` at the server's displayed address. Use the session key prompt if required. Choose the parent folder, start training and use the same settings to resume. Four frames, 3-second windows, CPU classifier, mirror evaluation on and the fast visual shortcut off are the comparison baseline. Qwen3 VL 8B has been used locally. Current hardware is a 12 GB RTX 4070 Ti with 32 GB RAM. Keep GPU room for the vision model.
 - **Review efficiently** — Use **Suggested checks** after an adaptive build or **Quick review** within a video. Watch before confirming or correcting. Include ordinary correct examples as well as errors. Save before closing a review tab. Repeat across unrelated videos for each label. Build again after a batch. The trainer never treats an automatic decision as a manual vote.
@@ -142,16 +142,16 @@ For downloadable changes, update versions in both manifests (`manifest.json` and
 
 ### Release verification
 
-For 0.24.0, the package checker compares each archive member with its source. The [Chroma worker checks](https://github.com/RyuNinja00/chroma-likeness/actions/runs/50960702973) cover worker 0.13.2. To verify these versions together, use the two environment variables in [the integration test instructions](BEHAVIOR.md#marinara-coexistence-with-chroma-likeness) and confirm the browser log names worker 0.13.2. No live install or device test was performed.
+For 0.25.0, the package checker compares each archive member with its source. The [Chroma worker checks](https://github.com/RyuNinja00/chroma-likeness/actions/runs/50960702973) cover worker 0.13.2. To verify these versions together, use the two environment variables in [the integration test instructions](BEHAVIOR.md#marinara-coexistence-with-chroma-likeness) and confirm the browser log names worker 0.13.2. No live install or device test was performed.
 
 [PR #38](https://github.com/RyuNinja00/handy-adaptive/pull/38) merged to main as [`5916d5a`](https://github.com/RyuNinja00/handy-adaptive/commit/5916d5a0ff8a89b3490c5a38b714aae1b6559b45). [Windows startup and Linux verification](https://github.com/RyuNinja00/handy-adaptive/actions/runs/50891208376) both passed on the combined pull request. The merge includes the commits from #34, #35 and #36. Those earlier pull requests targeted intermediate branches. Their work is already on main. Relative to the v0.23.0 feature tip, the integration changed only the GitHub Actions workflow.
 
 The trainer archive is the Windows download. The Marinara archive is for the extension. The versioned archive is the full release. Compare the matching SHA-256 value with `Get-FileHash .\handy-adaptive-trainer.zip -Algorithm SHA256` in PowerShell, substituting the downloaded filename as needed.
 
 ```text
-d9fd2c1a62ab3d9da7a62a2c435b9e8ba92fdd64de99c525f93e5878f494e8e5  dist/handy-adaptive-marinara.zip
-8a365ced50ca6a071a2b34946d7591035a6c6444a84bab2e83178cff24048f84  dist/handy-adaptive-trainer.zip
-04e5b33d31208227c41869065c313d4eb10a44906a486f95c04a5e0d6337d854  dist/handy-adaptive-v0.24.0.zip
+7f5c4192ed988fe271e280a28c46b3724b58ee6dd49026c3e78cd45e72598475  dist/handy-adaptive-marinara.zip
+452b927be4ca40d0da11fb040c033e625e38f6cad08987dbebcd1cde49680b80  dist/handy-adaptive-trainer.zip
+83a3dc0d01a95abd5bf5c04aa7780e4d803bf8ef0b44314e5750e03e6c6f71cc  dist/handy-adaptive-v0.25.0.zip
 ```
 
 For an extension update, import the new archive, approve it and reload the tab. For an existing Unraid installation, the earlier update command is `sh /mnt/user/appdata/handy-trainer/install.sh` if that is the configured path. Do not run deployment commands without separate authorization.

@@ -181,6 +181,23 @@ def worker(job):
                               window=job["window"], fast=job["fast"], no_system=job["no_system"], frames=4, width=640, recheck=job["recheck"],
                               hybrid=True, script=None, labels_csv=None, labels=None, vlm_notes=False,
                               report=job.get("report"), per_label=10, consensus=job.get("consensus", False))
+    if job["action"] in ("personal","preview"):
+        os.environ.update(OPENBLAS_NUM_THREADS="2", MKL_NUM_THREADS="2", OMP_NUM_THREADS="2")
+        try:
+            import personal
+        except ImportError as exc:
+            raise ValueError("Personal learning needs NumPy. Use Advanced options → Repair / switch.") from exc
+        def dense(video, w):
+            if not getattr(args, "specialist", None):
+                emit("Loading the installed classifier for local embeddings")
+                t.load_specialist(args)
+            times = [w["start"]+(w["end"]-w["start"])*f for f in (.125,.375,.625,.875)]
+            return personal.encode(args.specialist, t.grab_many(video,times,640))
+        preview = job["action"]=="preview"
+        target = job["temp"] if preview else OUT.with_name("motion_library.personal.json")
+        personal.run(t,CACHE,target,new_memory(),emit,dense if job.get("dense") and not preview else None,
+                     args.training,job.get("taste"),preview)
+        return
     if job["action"] == "refine":
         import refine
         def extract(video, w):
@@ -198,6 +215,7 @@ def worker(job):
         report = refine.run(t, CACHE, OUT.with_name(output), new_memory(), emit, extract,
                             job.get("taste"), adaptive=adaptive, training_dir=args.training)
         if adaptive:
+            report["stamp"] = t.analysis_stamp(CACHE)
             report["queue"] = sorted(report["queue"], key=lambda r:(-r["priority"],r["rank"],r["video"]))[:12]
         t.write_json(str(CACHE / ("adaptive.json" if adaptive else "refinement.json")), report, indent=1)
         return
@@ -267,6 +285,10 @@ class Desktop:
     def __init__(self):
         self.output = OUT
         self.refinement = None
+        self.retry_video = ""
+        self.background = ""
+        self.revision = self.job_id = 0
+        self.refreshing = False
         self.token = secrets.token_urlsafe(32)
         self.stop = HOME / ("stop-" + self.token[:12])
         self.lock = threading.RLock()
@@ -293,6 +315,51 @@ class Desktop:
             self.memory = None
             self.learning_error = "Could not read the local visual memory. Check free space and cache permissions."
 
+    def queue_learning(self):
+        # Called under lock. Collapse rapid saves and publish only a current generation.
+        if self.refinement:
+            self.refinement["stale"] = True
+        if not self.device or not (HOME/"personal-auto").is_file():
+            return
+        self.revision += 1
+        self.background = "Updating personal suggestions from saved checks…"
+        if not self.refreshing:
+            self.refreshing = True
+            threading.Thread(target=self.refresh_checks, daemon=True).start()
+
+    def refresh_checks(self):
+        temp = CACHE / ("preview-"+secrets.token_hex(8)+".json")
+        while True:
+            with self.lock:
+                rev, job_id = self.revision, self.job_id
+            time.sleep(.4)
+            try:
+                job = dict(action="preview",folder="",model="",key="",device="cpu",window=3,
+                           fast=False,no_system=False,recheck=False,stop=str(self.stop),temp=str(temp))
+                env = dict(os.environ,PYTHONUTF8="1")
+                env.pop("VLM_API_KEY",None)
+                subprocess.run([setup.PY,"-u",Path(__file__),"--worker"], cwd=ROOT,env=env,
+                               input=json.dumps(job),text=True,encoding="utf-8",
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=180)
+                with self.lock:
+                    if rev==self.revision and job_id==self.job_id and not self.busy and not self.closed.is_set():
+                        preview = json.loads(temp.read_text(encoding="utf-8"))
+                        if preview["stamp"] != t.analysis_stamp(CACHE):
+                            raise ValueError("Cache changed")
+                        os.replace(temp,CACHE/"personal-review.json")
+                        self.background = "Personal suggestions updated. Reopen Review labels. Build again to update your export."
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                with self.lock:
+                    if rev==self.revision and job_id==self.job_id:
+                        self.background = "Checks saved. Build the personal library again to refresh suggestions."
+            finally:
+                with contextlib.suppress(OSError):
+                    temp.unlink()
+            with self.lock:
+                if rev==self.revision or self.busy or self.closed.is_set():
+                    self.refreshing = False
+                    return
+
     def allowed(self, req):
         origin = self.server.url.rstrip("/")
         return (req.headers.get("Host") == origin[7:] and req.headers.get("Origin", origin) == origin
@@ -307,7 +374,8 @@ class Desktop:
         with self.lock:
             return dict(**self.phase, stage_age=int(time.monotonic()-self.updated),
                         busy=self.busy, device=self.device, cache=any(CACHE.glob("*.analysis.json")),
-                        refinement=self.refinement,
+                        refinement=self.refinement,retry_video=self.retry_video,
+                        background=self.background,refreshing=self.refreshing,
                         learning=self.memory.report if self.memory else {}, learning_error=self.learning_error,
                         output=str(self.output) if self.output.is_file() else "")
 
@@ -338,7 +406,7 @@ class Desktop:
         action = obj.get("action")
         key = obj.get("key") or os.environ.get("VLM_API_KEY", "")
         if action == "init":
-            return dict(**self.status(), prefs=preferences())
+            return dict(**self.status(), prefs=preferences(),auto=not (HOME/"personal-off").exists())
         if action == "status":
             return self.status()
         if action == "models":
@@ -377,20 +445,23 @@ class Desktop:
                 return dict(path=str(self.output))
             if action == "recover":
                 count = t.recover_saved(str(CACHE), str(obj.get("sid", "")))
+                if count and self.refinement:
+                    self.refinement["stale"] = True
                 self.update(f"Recovered {count} intervals as oral_unspecified from saved evidence. Reopen Review labels.",
                             100, "done")
                 return {}
-            if action in ("learn", "refine") and not self.device:
+            if action in ("learn", "refine", "personal") and not self.device:
                 raise ValueError("Install the frame classifier first.")
-            if action not in ("train", "benchmark", "build", "repair", "retry-unknown", "learn", "refine"):
+            if action not in ("train", "benchmark", "build", "repair", "retry-unknown", "learn", "refine", "personal"):
                 raise ValueError("Unknown operation.")
             window = int(obj.get("window", 3))
             if window not in (3, 5, 10):
                 raise ValueError("Choose a listed interval.")
             folder = str(obj.get("folder", "")).strip().strip('"')
-            if action == "train" or (action in ("benchmark", "retry-unknown", "refine", "learn") and folder):
+            if action == "train" or (action in ("benchmark", "retry-unknown", "refine", "learn", "personal") and folder):
                 folder = t.normalize_folder(folder)
             job = dict(action=action, window=window, fast=obj.get("fast") is True,
+                       dense=obj.get("dense") is True, auto=obj.get("auto") is True,
                        adaptive=action=="refine" and obj.get("adaptive") is True,
                        consensus=obj.get("consensus") is True and action in ("train", "benchmark", "build"),
                        shortcut=action=="train" and obj.get("shortcut") is True,
@@ -406,6 +477,11 @@ class Desktop:
                 raise ValueError("Confirm the local installation first.")
             self.stop.unlink(missing_ok=True)
             self.busy = True
+            self.job_id += 1
+            if self.refinement and action in ("train","retry-unknown"):
+                self.refinement["stale"] = True
+            self.retry_video = ""
+            self.background = ""
             self.update("Checking your setup...")
             threading.Thread(target=self.task, args=(job,), daemon=True).start()
             return {}
@@ -459,6 +535,9 @@ class Desktop:
                 self.device = ready()
                 if job["action"] in ("learn", "train", "retry-unknown", "refine"):
                     self.learn()
+                if (job["action"]=="retry-unknown" and self.phase["state"]=="done"
+                        and self.phase["message"].startswith("Recovered ")):
+                    self.retry_video = job["sid"]
                 self.busy = False
                 self.stop.unlink(missing_ok=True)
 
@@ -467,11 +546,31 @@ class Desktop:
         if folder and getattr(self, "server", None):
             self.server.training_dir = folder
             self.server.listing = {}
-        if action in ("build", "refine"):
+        if action in ("build", "refine", "personal"):
             self.update("Building the library from saved training...", state="building")
             taste = t.find_taste(argparse.Namespace(taste=None, cache=str(CACHE)))
             if not taste and folder and (Path(folder) / "handy-profile.json").is_file():
                 taste = str(Path(folder) / "handy-profile.json")
+            if action == "personal":
+                job.update(no_system=False,key="",fast=False,taste=taste)
+                self.update("Fitting personal classifier from your checked labels…")
+                self.launch(job)
+                if self.stop.exists():
+                    raise t.StopRequested()
+                report = json.loads((CACHE/"personal.json").read_text(encoding="utf-8"))
+                self.refinement = {k:v for k,v in report.items() if k not in ("decisions","blocked")}
+                self.output = OUT.with_name("motion_library.personal.json")
+                marker = HOME/"personal-auto"
+                if job.get("auto"):
+                    marker.touch()
+                    (HOME/"personal-off").unlink(missing_ok=True)
+                else:
+                    marker.unlink(missing_ok=True)
+                    (HOME/"personal-off").touch()
+                c = report["counts"]
+                return self.update(f"Personal library ready. {c.get('filled',0)} unknowns filled, "
+                                   f"{c.get('replaced',0)} predictions revised, {c.get('suggestions',0)} suggestions for review. "
+                                   f"Import {self.output.name}.",100,"built")
             if action == "refine":
                 job.update(no_system=False, key="", fast=False, taste=taste)
                 self.update("Learning from your saved checks…")

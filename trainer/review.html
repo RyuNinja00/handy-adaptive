@@ -105,6 +105,21 @@
       <span class="grow"></span>
       <span class="hint" id="counts"></span>
     </div>
+    <div class="rowsbar">
+      <label>Show <select id="focus" aria-label="Review filter">
+        <option value="">All rows</option>
+        <option value="latest">Latest retry</option>
+        <option value="recovered">Recovered on retry</option>
+        <option value="learned">Personal suggestions</option>
+        <option value="included">Personal corrections in export</option>
+        <option value="adaptive">Adaptive corrections</option>
+        <option value="weak">Low confidence (under 75%)</option>
+        <option value="unchecked">Unreviewed predictions</option>
+      </select></label>
+      <label><input type="checkbox" id="advance"> Play matching rows only</label>
+      <button id="refreshLearning" hidden>Refresh suggestions</button>
+      <span class="hint" id="progress"></span>
+    </div>
     <div class="rowsbar"><label><input type="checkbox" id="unknownOnly"> Unknown only</label>
       <label><input type="checkbox" id="broadOnly"> <span id="nBroad">Broad & context suggestions</span></label>
       <details id="breakdown"><summary id="nUnknown"></summary><div id="reasons" class="hint"></div></details>
@@ -141,25 +156,30 @@ async function api(path, body) {
   return j;
 }
 function setStatus(text, cls = '') { const s = $('#status'); s.textContent = text; s.className = cls; }
-function markDirty() { dirty = true; $('#save').disabled = false; setStatus('Unsaved changes', 'dirty'); }
+function markDirty() { $('#refreshLearning').hidden=true; dirty = true; $('#save').disabled = false; setStatus('Unsaved changes', 'dirty'); }
 
 async function loadList(selectId) {
   list = await api('/api/videos');
   const sel = $('#videos');
   if (!list.length) { $('#main').innerHTML = '<div class="empty card">No trained videos yet. Run the trainer first.</div>'; return; }
-  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.reviewed ? ' ✓' : ''}${!v.video ? ' ('+esc(v.mediaStatus || 'video unavailable')+')' : ''}${v.unsure ? ` · ${v.unsure} unsure` : ''}${!v.complete ? ' · unfinished' : ''}</option>`).join('');
+  sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}${v.reviewed ? ' ✓' : ''}${!v.video ? ' ('+esc(v.mediaStatus || 'video unavailable')+')' : ''}${v.recovered ? ` · ${v.recovered} recovered` : ''}${v.unsure ? ` · ${v.unsure} unsure` : ''}${!v.complete ? ' · unfinished' : ''}</option>`).join('');
   sel.value = selectId && list.some((v) => v.id === selectId) ? selectId : list[0].id;
   await loadVideo(sel.value);
 }
 
 async function loadVideo(id) {
+  $('#refreshLearning').hidden=true;
   data = await api('/api/video/' + encodeURIComponent(id));
   $('#quick').checked = $('#broadOnly').checked = false;
-  $('#checkall').disabled = $('#unknownOnly').checked;
+  $('#focus').value = jump.get('v')===id ? jump.get('filter')||'' : '';
+  if(!data.hasBatch && $('#focus').value==='latest')$('#focus').value='recovered';
+  if($('#focus').value)$('#unknownOnly').checked=false;
+  $('#checkall').disabled = $('#unknownOnly').checked || !!$('#focus').value;
   rows = data.segments.map((s) => ({ ...s, checked: s.source === 'manual' }));
   dirty = false; $('#save').disabled = true;
   setStatus(data.reviewed ? `Last saved ${data.reviewed}` : 'Not reviewed yet');
   setupMedia(); renderLegend(); renderRows(); drawTimeline();
+  if($('#focus').value)jumpFirst();
 }
 
 // ---- video, or still frames when the browser can't play it, or nothing when it's been deleted
@@ -209,7 +229,16 @@ function togglePlay() {
 function tick() { if (mode === 'video' && media && !media.paused) { drawTimeline(); requestAnimationFrame(tick); } }
 let lastCur = -1;
 function onTime() {
-  const t = now(); $('#clock').textContent = fmt(t);
+  const t = now();
+  if($('#advance').checked && $('#focus').value && ((media&&!media.paused&&!media.seeking)||frameTimer)){
+    const selected=visibleRows();
+    if(!selected.some(i=>t>=rows[i].start && t<rows[i].end)){
+      const next=selected.find(i=>rows[i].start>=t);
+      if(next!==undefined){jumpTo(next);return}
+      if(media)media.pause();
+      if(frameTimer){clearInterval(frameTimer);frameTimer=null;$('#play').textContent='▶'}
+    }
+  } $('#clock').textContent = fmt(t);
   const i = rows.findIndex((r) => t >= r.start && t < r.end);
   if (i !== lastCur) { lastCur = i; document.querySelectorAll('.row').forEach((el) => el.classList.toggle('current', +el.dataset.i === i)); showActInfo(rows[i]?.act); }
   drawTimeline();
@@ -260,12 +289,40 @@ function actOptions(sel) {
 }
 function teachingScore(r) {
   if(r.checked || r.act==='idle')return -1;
+  if(r.adaptive && r.adaptive!==r.act)return 7;
+  if(r.learned?.candidate && r.learned.candidate!==r.act)return 7;
   const p=r.personal;
   if(p?.label && p.label!==r.act)return 6;
   if(p?.novel)return 5;
   if(r.act==='unknown')return 4;
   if(p && !p.label && p.margin<.025)return 3;
   return r.attention.length?2:1;
+}
+function matches(r,mode) {
+  switch(mode){
+    case 'latest':return !!r.lastRetry;
+    case 'recovered':return !!r.recovered;
+    case 'learned':return !!r.learned?.candidate;
+    case 'included':return !!r.learned?.accepted;
+    case 'adaptive':return !!r.adaptive;
+    case 'weak':return r.source==='vlm' && r.act!=='unknown' && r.confidence<.75;
+    case 'unchecked':return r.source==='vlm' && r.act!=='unknown' && !r.checked;
+    default:return true;
+  }
+}
+function visibleRows(includeIdle=false) {
+  return rows.map((r,i)=>i).filter(i=>(includeIdle||rows[i].act!=='idle') &&
+    matches(rows[i],$('#focus').value) &&
+    (!$('#quick').checked||rows[i].practice) && (!$('#unknownOnly').checked||rows[i].act==='unknown') &&
+    (!$('#broadOnly').checked||(rows[i].act==='unknown'&&rows[i].broad&&!rows[i].checked)));
+}
+function jumpTo(i){
+  seek(rows[i].start+.01);
+  document.querySelector('[data-i="'+i+'"]')?.scrollIntoView({block:'nearest'});
+}
+function jumpFirst(){
+  const [first]=visibleRows();
+  if(first!==undefined)jumpTo(first);
 }
 function renderRows() {
   const info=data.learning;
@@ -284,9 +341,15 @@ function renderRows() {
     const line=document.createElement('div'); line.textContent=n+' × '+reason; return line;
   }));
   $('#quickCount').textContent='('+rows.filter(r=>r.practice&&!r.checked).length+')';
-  let order = rows.map((r, i) => i).filter((i) => !(hideIdle && rows[i].act === 'idle') &&
-      (!$('#quick').checked || rows[i].practice) && (!$('#unknownOnly').checked || rows[i].act === 'unknown') &&
-      (!$('#broadOnly').checked || (rows[i].act === 'unknown' && rows[i].broad && !rows[i].checked)));
+  for(const opt of $('#focus').options){
+    if(!opt.value)continue;
+    opt.dataset.name ||= opt.textContent;
+    opt.hidden=opt.value==='latest'&&!data.hasBatch;
+    opt.textContent=opt.dataset.name+' ('+rows.filter(r=>matches(r,opt.value)).length+')';
+  }
+  let order = visibleRows(!hideIdle);
+  $('#advance').disabled=!$('#focus').value;
+  $('#progress').textContent=$('#focus').value?order.filter(i=>rows[i].checked).length+' of '+order.length+' checked here · J/K to jump':'';
   if (attnFirst) order.sort((a, b) => (rows[b].attention.length - rows[a].attention.length) || a - b);
   if($('#teach').checked || $('#quick').checked){
     // Start with one candidate per 15 seconds to avoid a run of near duplicates.
@@ -301,10 +364,12 @@ function renderRows() {
   }
   box.innerHTML = order.map((i) => {
     const r = rows[i], idle = r.act === 'idle';
-    const label = !r.checked && r.personal?.label;
+    const h = !r.checked && r.learned;
+    const label = !r.checked && (h?.candidate || r.personal?.label);
     const match = label && label !== r.act
-      ? `<button data-use="${i}" title="Apply and check this row">Use ${esc(label)}</button> <span>Suggested by visual memory</span>`
+      ? `<button data-use="${i}" title="Apply and check this row">Use ${esc(label)}</button> <span>${h?.candidate ? esc(h.origin) : 'Visual memory'}</span>`
       : label ? '<span class="badge grey">Visual match</span>' : '';
+    const why = h ? `<span class="badge grey">${esc(h.kind)} · ${h.accepted?'included in personal export':esc(h.reason.replaceAll('_',' '))}</span>` : '';
     const broad = !r.checked && r.act==='unknown' && r.broad
       ? `<button data-broad="${i}">Use ${esc(r.broad.label)}</button><span>${esc(r.broad.detail)}</span>` : '';
     const conf = r.source === 'manual' ? '<span class="badge grey">your label</span>' : r.act === 'oral_unspecified' ? '<span class="badge warn">Broad label</span>' : r.act === 'unknown' ? '' : r.source === 'vlm' ? `<span class="badge ${r.confidence < 0.6 ? 'warn' : 'grey'}">model ${Math.round(r.confidence * 100)}%</span>` : '';
@@ -312,8 +377,8 @@ function renderRows() {
       <span class="time" data-seek="${i}" title="Jump here">${fmt(r.start)}–${fmt(r.end)}</span>
       ${idle ? '<span class="hint">still / no strokes</span>' : `<select data-act="${i}" title="Act">${actOptions(r.act)}</select>`}
       ${idle ? '<span></span>' : `<span class="tools"><label class="check ${r.checked ? 'on' : ''}" title="Checked: saved as your label"><input type="checkbox" data-check="${i}" ${r.checked ? 'checked' : ''} hidden>✓ ${r.checked ? 'checked' : 'check'}</label>
-        <button data-merge="${i}" title="Merge with the next row" ${!$('#quick').checked && !$('#unknownOnly').checked && !$('#broadOnly').checked && i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
-      <div class="meta">${broad}${match}${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
+        <button data-merge="${i}" title="Merge with the next row" ${!$('#quick').checked && !$('#unknownOnly').checked && !$('#broadOnly').checked && !$('#focus').value && i + 1 < rows.length && rows[i + 1].act !== 'idle' ? '' : 'disabled'}>⤓ merge</button></span>`}
+      <div class="meta">${r.adaptive?`<span class="badge gold">Adaptive export · ${esc(r.adaptive)}</span>`:''}${broad}${match}${why}${conf}${r.attention.map((a) => `<span class="badge ${/unusual|not labelled/.test(a) ? 'bad' : 'warn'}">${esc(a)}</span>`).join('')}${tasteIn(r)}<span>${esc(r.motion)}</span>${r.evidence ? `<span>${esc(r.evidence)}</span>` : ''}</div>
       ${idle ? '' : `<input type="text" class="notes" data-notes="${i}" value="${esc(r.notes)}" placeholder="Notes: what's happening (helps the AI)">`}
     </div>`;
   }).join('') || '<div class="empty">Nothing to show.</div>';
@@ -325,7 +390,7 @@ $('#rows').addEventListener('click', (e) => {
   const use=e.target.closest('[data-use], [data-broad]');
   if(use){
     const r=rows[+(use.dataset.use ?? use.dataset.broad)];
-    r.act=use.hasAttribute('data-broad') ? r.broad.label : r.personal.label; r.checked=true; r.attention=[];
+    r.act=use.hasAttribute('data-broad') ? r.broad.label : (r.learned?.candidate || r.personal.label); r.checked=true; r.attention=[];
     if(!r.notesEdited)r.notes='';
     markDirty();renderRows();renderLegend();drawTimeline();return;
   }
@@ -359,12 +424,10 @@ function merge(i) {
   markDirty(); renderRows(); drawTimeline();
 }
 function step(dir) {
-  const t = now(), vis = rows.map((r, i) => i).filter((i) => rows[i].act !== 'idle' &&
-      (!$('#quick').checked || rows[i].practice) && (!$('#unknownOnly').checked || rows[i].act === 'unknown') &&
-      (!$('#broadOnly').checked || (rows[i].act === 'unknown' && rows[i].broad && !rows[i].checked)));
+  const t = now(), vis = visibleRows();
   const cur = rows.findIndex((r) => t >= r.start && t < r.end);
   const target = dir > 0 ? vis.find((i) => i > cur) : [...vis].reverse().find((i) => i < cur);
-  if (target !== undefined) seek(rows[target].start + 0.01);
+  if (target !== undefined) jumpTo(target);
 }
 
 // ---- acts: descriptions, new acts
@@ -396,6 +459,38 @@ function newAct() {
   });
 }
 
+// Refresh suggestions on request only. Never replace unsaved edits.
+$('#refreshLearning').onclick=async()=>{
+  if(dirty)return;
+  const id=data.id, t=now();
+  try{
+    const updated=await api('/api/video/'+encodeURIComponent(id));
+    if(dirty||data.id!==id)return;
+    data=updated;
+    rows=data.segments.map(s=>({...s,checked:s.source==='manual'}));
+    $('#refreshLearning').hidden=true;
+    renderRows();drawTimeline();seek(t);
+    setStatus('Suggestions refreshed','ok');
+  }catch(e){setStatus(e.message,'dirty')}
+};
+let refreshTimer;
+async function watchLearning(id){
+  clearTimeout(refreshTimer);
+  if(dirty||data?.id!==id)return;
+  try{
+    const s=await api('/api/learning');
+    if(dirty||data?.id!==id)return;
+    if(s.refreshing){
+      setStatus('Saved · learning from checks…','ok');
+      refreshTimer=setTimeout(()=>watchLearning(id),900);
+    }else{
+      if(s.background?.includes('suggestions updated')){
+        $('#refreshLearning').hidden=false;
+        setStatus('Saved · new suggestions ready','ok');
+      }else setStatus('Saved · '+(s.background||'Reopen to see suggestions.'),'ok');
+    }
+  }catch{ /* A closed launcher cannot affect already saved rows. */ }
+}
 // ---- save
 async function save() {
   if (!dirty) return;
@@ -406,6 +501,7 @@ async function save() {
     const t = now(); data = r.video; rows = data.segments.map((s) => ({ ...s, checked: s.source === 'manual' }));
     dirty = false; renderLegend(); renderRows(); drawTimeline(); seek(t);
     setStatus(`Saved ${keep.length} label${keep.length === 1 ? '' : 's'} · applied to your training`, 'ok');
+    if(r.refreshing)watchLearning(data.id);
     const sel = $('#videos'), opt = sel.querySelector(`option[value="${CSS.escape(data.id)}"]`);
     if (opt && !opt.textContent.includes(' ✓')) opt.textContent = opt.textContent.replace(/^([^·(]*?)(\s*(\(|·|$))/, '$1 ✓$2');
   } catch (e) { $('#save').disabled = false; setStatus('Not saved: ' + e.message, 'dirty'); }
@@ -419,12 +515,21 @@ $('#videos').addEventListener('change', async (e) => {
 window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 $('#play').onclick = togglePlay; $('#back').onclick = () => seek(now() - 2); $('#fwd').onclick = () => seek(now() + 2);
 $('#split').onclick = split; $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
+$('#focus').onchange = ()=>{
+  $('#focus').blur();
+  $('#quick').checked=$('#unknownOnly').checked=$('#broadOnly').checked=false;
+  $('#attnfirst').checked=$('#teach').checked=false;
+  $('#checkall').disabled=!!$('#focus').value;
+  renderRows();
+  if($('#focus').value)jumpFirst();
+};
 $('#quick').onchange = $('#broadOnly').onchange = $('#unknownOnly').onchange = e => {
   if(e.target.checked){
+    $('#focus').value='';
     if(e.target.id==='quick')$('#broadOnly').checked=$('#unknownOnly').checked=false;
     else $('#quick').checked=false;
   }
-  $('#checkall').disabled = $('#quick').checked || $('#unknownOnly').checked || $('#broadOnly').checked;
+  $('#checkall').disabled = !!$('#focus').value || $('#quick').checked || $('#unknownOnly').checked || $('#broadOnly').checked;
   renderRows();
 };
 $('#teach').onchange=()=>{if($('#teach').checked)$('#attnfirst').checked=false;renderRows()};

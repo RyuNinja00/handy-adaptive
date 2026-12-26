@@ -1,10 +1,12 @@
-# Handy Adaptive (SillyTavern + Marinara Engine) v0.24.0
+# Handy Adaptive (SillyTavern + Marinara Engine) v0.25.0
 
 The AI describes **what** is happening in the scene, the extension improvises **how** the device moves using motion learned from your hand-scripted videos, and your live feedback tunes it to your taste over time.
 
 **[Download the Windows trainer](dist/handy-adaptive-trainer.zip)** · [Setup guide](TRAINING.md#hybrid-trainer-on-windows)
 
 Extract the ZIP, start LM Studio with a vision model on port 1234 and double-click **Start Trainer.bat**. The trainer opens on this computer. Choose a folder and click **Install & train**. Import the resulting motion_library.json in Handy Adaptive. A trainer-only update does not require reinstalling the extension.
+
+**Already have a cache?** [Build a personal library](TRAINING.md#personal-classifier) in step 4. The new classifier trains locally on checked labels, uses saved features by default and produces `motion_library.personal.json`. Use **Review labels → Show → Recovered on retry** to review previous recoveries without scanning a video again.
 
 **[Adaptive matching](TRAINING.md#adaptive-matching)** is an optional comparison for saved training. Check which earlier predictions it fixes or misses, then jump to a short list of useful checks. It writes a separate library.
 
@@ -23,11 +25,11 @@ This development build keeps the standard export available for comparison with [
 **Feedback changes.** Not this rates the current motion. Less of this act toggles a request for fewer appearances in the predictive summary. Less of this scene separately rates the active visual focus. The summary has its own checkbox and preview in settings. Pacing is still optional.
 
 - [Marinara extension](dist/handy-adaptive-marinara.zip) · [Marinara installation](docs/MARINARA.md)
-- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.24.0.zip) · [Complete user guide](docs/USER_GUIDE.md)
+- [SillyTavern extension and full trainer](dist/handy-adaptive-v0.25.0.zip) · [Complete user guide](docs/USER_GUIDE.md)
 
 Using both extensions? Follow [Handy with Chroma Likeness](docs/MARINARA.md#using-handy-with-chroma-likeness). For Chroma Docker installations, pair client `4.5.1-server.40` with worker `0.13.2`. Handy runs in the browser. The optional [Handy trainer container](https://github.com/RyuNinja00/handy-adaptive/blob/main/docs/DOCKER.md) is separate.
 
-See the [handoff and archive checksums](https://github.com/RyuNinja00/handy-adaptive/blob/main/docs/HANDOFF.md#release-verification) for build details.
+See the [handoff and archive checksums](docs/HANDOFF.md#release-verification) for build details.
 
 ## Install (SillyTavern)
 1. Copy the `handy-adaptive` folder into `SillyTavern/data/<your-user>/extensions/` (or `public/scripts/extensions/third-party/`), or push it to a git repo and use **Extensions → Install extension**.

@@ -76,7 +76,7 @@ Pick **one** of these methods.
 
 ### Method B — Install from the zip
 
-1. Download `dist/handy-adaptive-v0.24.0.zip` from the repository.
+1. Download `dist/handy-adaptive-v0.25.0.zip` from the repository.
 2. Unzip it. You'll get a folder called `handy-adaptive`.
 3. Move that folder into one of these locations inside your SillyTavern install:
    - `SillyTavern/data/<your-user>/extensions/` (usually `data/default-user/extensions/`), or
@@ -407,6 +407,8 @@ Built-in act list: `blowjob, deepthroat, handjob, titjob, footjob, cowgirl, reve
 ---
 
 ## Part 10 — Review and correct the labels
+
+In 0.25.0, open **Show → Recovered on retry** to focus on previously unresolved predictions. For new retries the completion button opens the latest batch. J and K move between matches. Check only reviewed labels and save. The [personal classifier guide](../TRAINING.md#personal-classifier) explains the separate **Build personal library** button, background suggestions, optional richer feature pass and the new review filters.
 
 This step matters most for quality. Even good models make mistakes.
 

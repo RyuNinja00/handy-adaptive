@@ -1,5 +1,6 @@
 """Exercise the local trainer in Chromium. The default uses a simulated specialist and local vision server."""
 import http.server
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -113,6 +114,41 @@ def check_page(package, videos, url):
             p.click("#retryUnknown")
             p.wait_for_function("['done','error'].includes(state.state) && !state.busy && !pending")
             assert "of 1 retried" in p.inner_text("#message"), p.inner_text("#message")
+            # Test filter navigation in the shipped window with both old and new recoveries.
+            fixture = package/"handy_cache"/"fixture.analysis.json"
+            original = fixture.read_bytes()
+            retry = json.loads(original)
+            retry["last_retry"] = "new"
+            many = []
+            for i in range(168):
+                w = json.loads(json.dumps(retry["windows"][1]))
+                w.update(start=i*3,end=i*3+3,act="unknown",source="vlm")
+                w["vlm"].update(act="unknown",invalid=False,vision_key="key",retry_model="test")
+                w["vlm"].pop("hybrid",None)
+                if i%2==0 and i<124:
+                    w.update(act="handjob",confidence=.9)
+                    w["vlm"].update(act="handjob",confidence=.9)
+                    if i>=2:
+                        w["recovered_batch"]="new"
+                many.append(w)
+            retry.update(windows=many,video="missing.mp4")
+            fixture.write_text(json.dumps(retry))
+            with p.context.expect_page() as popup:
+                p.click("#reviewRetry")
+            tab=popup.value
+            tab.wait_for_selector("#rows .row")
+            assert tab.input_value("#focus")=="latest"
+            assert tab.locator("#rows .row").count()==61
+            tab.select_option("#focus","recovered")
+            assert tab.locator("#rows .row").count()==62 and tab.is_disabled("#checkall")
+            tab.click("#next")
+            assert tab.locator(".row.current").get_attribute("data-i")=="2"
+            tab.click("#prev")
+            assert tab.locator(".row.current").get_attribute("data-i")=="0"
+            tab.check("#unknownOnly")
+            assert tab.input_value("#focus")==""
+            tab.close()
+            fixture.write_bytes(original)
             now = json.loads((package/"handy_cache"/"fixture.analysis.json").read_text())
             assert now["windows"][0]["act"] == "doggy" and "retry_key" in now["windows"][1]
         p.reload()
@@ -170,6 +206,25 @@ def check_page(package, videos, url):
         assert (package/"motion_library.refined.json").read_bytes()==refined
         assert (package/"handy_cache"/"fixture.analysis.json").read_bytes()==cache_before
         assert (package/"motion_library.adaptive.json").exists()
+        if not REAL and importlib.util.find_spec("numpy"):
+            p.click("#personal")
+            p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.output.endsWith('motion_library.personal.json'))")
+            assert "Personal library ready" in p.inner_text("#message"),p.inner_text("#message")
+            assert (package/"handy_cache"/"fixture.analysis.json").read_bytes()==cache_before
+            output=package/"motion_library.personal.json"
+            before_save=output.read_bytes()
+            with p.context.expect_page() as popup:
+                p.click("#review")
+            tab=popup.value
+            tab.wait_for_selector("select[data-act='0']")
+            tab.select_option("select[data-act='0']","handjob")
+            tab.click("#save")
+            tab.wait_for_selector("#refreshLearning:visible")
+            tab.click("#refreshLearning")
+            tab.wait_for_function("document.querySelector('#status').textContent.includes('Suggestions refreshed')")
+            assert output.read_bytes()==before_save
+            assert json.loads((package/"handy_cache"/"personal-review.json").read_text())["preview"]
+            tab.close()
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors

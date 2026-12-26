@@ -1,4 +1,4 @@
-// Handy Adaptive v0.24.0 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
+// Handy Adaptive v0.24.1 for Marinara Engine. Built from https://github.com/RyuNinja00/handy-adaptive
 // (index.js, synth.js and charstyle.js unmodified + marinara/st-compat.js). Generated: do not edit.
 
 // ---- Marinara-managed timers: disabling the extension clears them all
@@ -1982,12 +1982,20 @@ const api = {
         api.fwVersion = v || null; api.fwMajor = m ? +m[1] : null;
         return r;
     },
-    // Where the sleeve is, as the device reports it (any unit: only the direction of change is used).
-    async where(v3) {
+    // Keep the source unit. A v3 relative reading of 0.5 means 50%, but an absolute 0.5 means 0.5 mm.
+    async sliderReading(v3) {
         const r = await (v3 ? api3.call('GET', '/slider/state') : api.call('GET', '/slider/state'));
-        const v = [r.position, r.pos, r.positionAbsolute, r.position_absolute, r.pos_absolute].find((x) => Number.isFinite(+x) && x !== null && x !== '');
-        return v === undefined ? null : +v;   // raw, as the device sees it
+        const valid = x => Number.isFinite(x) || (typeof x === 'string' && x.trim() !== '' && Number.isFinite(+x));
+        const relative = [r.position, r.pos].find(valid);
+        if (relative !== undefined) {
+            const raw = +relative;
+            return { raw, unit: v3 && raw >= 0 && raw <= 1 ? 'fraction' : 'percent' };
+        }
+        const absolute = [r.positionAbsolute, r.position_absolute, r.pos_absolute].find(valid);
+        return absolute === undefined ? null : { raw: +absolute, unit: 'mm' };
     },
+    // Preserve raw values for the v2 format probe and callers of api.where().
+    async where(v3) { return (await api.sliderReading(v3))?.raw ?? null; },
     // HSSP
     async syncTime() {
         if (Date.now() - api.offsetAt < 10 * 60000) return;
@@ -4831,13 +4839,17 @@ const calib = {
     // API v3 when you chose Buffered streaming, or automatically for firmware 4 when an Application ID is set
     v3: () => S().transport === 'hsp' || (api.fwMajor >= 4 && !!S().appId),
     // ---- self-check: after each move, where does the device say it is? (best effort: not every device answers)
-    seen: [],         // [{ cmd, rep }] for the last few finished moves
+    seen: [],         // [{ cmd, rep, sourceUnit }] for the last few finished moves
     problem: null,    // 'reversed' | 'stuck' | null
     async checkMove(p) {
-        let rep;
-        try { rep = await api.where(this.v3()); } catch { return; }
-        if (rep === null || !Number.isFinite(rep)) return;
-        this.seen.push({ cmd: p, rep }); if (this.seen.length > 4) this.seen.shift();
+        let reading;
+        try { reading = await api.sliderReading(this.v3()); } catch { return; }
+        if (!reading) return;
+        // The 0.5 movement threshold is in percentage points (or mm for absolute-only reports).
+        const { raw, unit } = reading;
+        const rep = unit === 'fraction' ? raw * 100 : raw;
+        if (this.seen.length && this.seen.at(-1).sourceUnit !== unit) this.seen = [];
+        this.seen.push({ cmd: p, rep, sourceUnit: unit }); if (this.seen.length > 4) this.seen.shift();
         // compare the last two moves that were big enough to tell (4 %+)
         const pairs = [];
         for (let i = 1; i < this.seen.length; i++) {

@@ -1,10 +1,10 @@
 Handy Adaptive trainer  |  Windows
 
-Comparing 0.24.0 with your current installation?
+Comparing 0.24.1 with your current installation?
 1. Close the old trainer. Extract this ZIP into a separate folder.
 2. Copy handy_cache beside the new Start Trainer.bat. Keep the old copy.
    For an in-place update, back up the installation first and keep .hybrid.
-3. Run Start Trainer.bat. Check the page says 0.24.0. Select the folder
+3. Run Start Trainer.bat. Check the page says 0.24.1. Select the folder
    containing your original videos and scripts. Click Check folder.
 4. Click Review labels to verify playback. For duplicates, pick a narrower
    folder. You can review and build saved predictions without LM Studio.
@@ -13,7 +13,7 @@ Comparing 0.24.0 with your current installation?
    in step 4 uses checked examples and can read missing frames locally.
 6. Import only the JSON you want to test. Keep your original for rollback.
 
-Optional adaptive matching in version 0.24.0
+Optional adaptive matching in version 0.24.1
 After saving checks, select Adaptive matching in step 4 and click Build
 adaptive library. Import motion_library.adaptive.json. Suggested checks
 opens a short list of useful intervals. After saving more labels, build
@@ -33,7 +33,7 @@ First installation
 6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
    and select the file you just built. Use Exit on the trainer page when done.
 
-Optional automatic mode for version 0.24.0
+Optional automatic mode for version 0.24.1
 Enable Automatic consensus for unresolved intervals before training.
 Skip step 5 and choose Build consensus library. For existing hybrid training
 you can build immediately, offline. Import motion_library.consensus.json

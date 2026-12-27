@@ -1813,7 +1813,9 @@ def build(args):
             changes = refiner.apply(path, a)
             for w in a["windows"]:
                 label = changes.get(visual.bounds(w))
-                if label and w.get("source") in ("vlm", "none") and not inference_conflict(w, label):
+                if (label and w.get("source") in ("vlm", "none")
+                        and (not inference_conflict(w, label) or
+                             (hasattr(refiner, "admits") and refiner.admits(w, label)))):
                     personal.append(dict(w, act=label, confidence=.7, notes="", position="", refined=True))
                     # Keep neighboring phrases separate and block padding across this boundary.
                     w.update(act="unknown", confidence=0, source="refined")
@@ -2222,7 +2224,7 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    for filename in ("motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
+    for filename in ("motion_library.personal-026.json", "motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
         try:
             with open(os.path.join(root, filename), encoding="utf-8") as f:
                 for e in json.load(f).get("acts", {}).values():
@@ -2269,10 +2271,15 @@ def analysis_stamp(cache):
 def review_hints(cache,sid):
     hints = {}
     try:
-        with open(os.path.join(cache,"personal-review.json"),encoding="utf-8") as f:
+        active = "personal-review-026.json" if os.path.isfile(os.path.join(cache, "active-026")) else "personal-review.json"
+        with open(os.path.join(cache, active),encoding="utf-8") as f:
             saved = json.load(f)
         if saved.get("stamp") == analysis_stamp(cache):
             for h in saved["videos"].get(sid,[]):
+                if saved.get("version") == 4:
+                    if not h.get("candidate") and h.get("current") != "unknown":
+                        continue
+                    h["v26"] = True
                 hints[h["start"],h["end"]] = h
     except (OSError,ValueError,KeyError,TypeError):
         pass

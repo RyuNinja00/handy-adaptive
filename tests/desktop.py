@@ -225,6 +225,22 @@ def check_page(package, videos, url):
             assert output.read_bytes()==before_save
             assert json.loads((package/"handy_cache"/"personal-review.json").read_text())["preview"]
             tab.close()
+            p.select_option("#policy","supported")
+            p.click("#stage26")
+            p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.refinement?.staged)")
+            assert "Preview ready" in p.inner_text("#message"),p.inner_text("#message")
+            assert p.is_visible("#paired")
+            assert not (package/"motion_library.personal-026.json").exists()
+            assert output.read_bytes()==before_save
+            p.select_option("#policy","strict")
+            assert p.is_disabled("#publish26")
+            p.select_option("#policy","supported")
+            p.click("#publish26")
+            p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.output.endsWith('motion_library.personal-026.json'))")
+            assert "Saved motion_library.personal-026.json" in p.inner_text("#message"),p.inner_text("#message")
+            assert output.read_bytes()==before_save
+            assert (package/"motion_library.personal-026.json").read_bytes()==(package/"handy_cache/preview-026.library").read_bytes()
+            assert p.is_disabled("#publish26")
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors

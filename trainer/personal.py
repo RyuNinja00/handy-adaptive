@@ -420,7 +420,7 @@ class Personal(refine.Refiner):
         )
         return inputs(self.t, data["windows"], signs, rich)
 
-    def fit(self, files):
+    def collect(self, files, limit=128):
         t = self.t
         meta = []
         for path in files:
@@ -445,7 +445,7 @@ class Personal(refine.Refiner):
             for i, w in enumerate(data["windows"]):
                 if w.get("source") == "manual" and w["act"] not in visual.IGNORE:
                     manual[w["act"]].append(i)
-            select = {i for group in manual.values() for i in visual.spread(group, 128)}
+            select = {i for group in manual.values() for i in (visual.spread(group, limit) if limit else group)}
             if not select:
                 continue
             rows = data["windows"]
@@ -468,12 +468,18 @@ class Personal(refine.Refiner):
                     else None
                 )
                 key = src, visual.bounds(w)
+                if limit is None:
+                    w = self.annotate(data, i)
                 sample = Check(src, w["act"], x, w, old, kind)
                 prior = unique.setdefault(key, sample)
                 if prior and prior.label != sample.label:
                     unique[key] = None
                     self.counts["conflicting_checks"] += 1
-        self.samples = samples = [s for s in unique.values() if s]
+        return [s for s in unique.values() if s]
+
+    def fit(self, files):
+        t = self.t
+        self.samples = samples = self.collect(files)
         self.emit("Training local classifier and testing on separate videos")
         self.full = Head(samples)
         support = defaultdict(set)

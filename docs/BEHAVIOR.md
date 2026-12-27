@@ -1,5 +1,16 @@
 # Behavior review
 
+## 0.26.0 preview and separate export
+
+Based on dev/trainer-learning-025 at 904eb20. The new path is opt-in. Original analysis prompts, category registry, device commands, stop handling, weights, legacy personal builder and preservation checks are unchanged.
+
+- 0.26 uses all usable, deduplicated manual rows in its full fit. Conflicting aliases and missing features are excluded. A weighted ridge solve dampens repeated source/class pairs and switches to feature space for large sets. Coarse group scores select oral, position or an independent label, then the best subtype must also beat its individual competitors. Custom labels retain their exact names. No predictions are added to the training set.
+- Fixed comparison freezes feature, label, recording and interval identities locally. Both heads run on the same original rows and folds. Changed checks or alias assignments disable comparison. This measures the heads before export checks. The separate current-data audit excludes whole recordings from both fitting and calibration. It evaluates cross-video rules on checks with usable earlier predictions, prior to local vetoes and motif selection. Sparse evidence and unusually difficult reviewed material can skew scores.
+- Strict uses per-category score margins, minimum support and validation for specific replacement pairs. Corroborated mode can fill an unknown on a 2–5 second rich interval only with compatible local evidence, specialist support and a separate margin validated on at least ten error-free held-out blocks with two blocks in each of two recordings. A sparse pose also needs an observed matching view and two matching original neighbors. Neighbor checks stop at cuts, gaps, holds and provisional evidence. Contradictions, unverified chest contact and uncertain oral depth cannot be overridden. The earlier independent gap rule remains in 0.25.
+- The private 0.26 report and review logs split export proposals, vetoes and review suggestions. The review queue prioritizes recurring mistakes, disagreements and categories near qualification. Only approved in-memory intervals can pass the secondary export check. No filename or timestamps from the review queue enter the exported refinement summary. Keep the cache private.
+- Preview stages a candidate under handy_cache. A digest and current input checks protect publication. Save writes a separate library with one prior backup. Preview or background suggestions never modify labels. Run the earlier 0.25 builder to switch suggestions back. To revert the application, restore the original program files and use the old library, retaining the updated cache.
+- Use device verifies the selected runtime in a private subprocess before replacing the marker. No package installation occurs. A CPU package cannot supply CUDA. Use Install / repair for actual package changes.
+
 ## 0.25.0 personal classifier
 
 Base [c1dd461](https://github.com/RyuNinja00/handy-adaptive/commit/c1dd46167a98438fa39234a7f5c628c130b4a44f). The new desktop button runs a separate, local worker. Existing analysis, provider requests, standard exports, classifier weights, device commands and preservation lock remain unchanged. No background pass starts until a personal build opts into refresh. See [operating steps](../TRAINING.md#personal-classifier).

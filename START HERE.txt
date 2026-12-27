@@ -1,28 +1,32 @@
-Handy Adaptive trainer  |  Windows
+Handy Adaptive trainer  |  Windows  |  0.26.0
 
-Already have saved labels? You can skip Start training.
-1. Save your edits and choose Exit in the old trainer. Back up the Handy
-   Trainer folder. Extract this ZIP. Copy the contents of its Handy Trainer
-   folder over the existing installation. Keep handy_cache and .hybrid.
-   To compare side by side, extract separately and copy handy_cache.
-   Use Repair / switch in the new folder if the classifier needs setup.
-2. Double-click Start Trainer.bat and confirm Local trainer 0.25.0.
-   Select your media folder, then Check folder. No LM Studio needed for
-   a personal build. Leave Recheck finished pairs off.
-3. In step 4, click Build personal library with richer features off.
-   This first pass uses saved data. Keep the automatic refresh option on
-   to update suggestions after saving corrections.
-4. Go to Review labels and select the video. Under Show choose Recovered
-   on retry for earlier results or Personal suggestions for the new ones.
-   J and K jump between matching rows. Check only what you verify. Save.
-5. Return to step 4 and click Build personal library again. This updates
-   motion_library.personal.json. Import it in Handy Adaptive to try it.
-   Keep your previous JSON to switch back.
-6. If the report shows missing features or poor coverage, select Read
-   richer frame features and build again. This slower optional pass reads
-   original videos locally and reuses completed work. No Qwen calls.
+Updating 0.25 with saved work
+1. Click Stop & save if training. Wait for Stopped, save open reviews
+   and click Exit. Back up the original Handy Trainer folder.
+2. Extract All to a temporary folder. Open the extracted Handy Trainer
+   folder and copy its CONTENTS into your original Handy Trainer folder.
+   Merge folders and replace the matching program files. Keep handy_cache,
+   .hybrid, your profile and all existing JSON files in place. Do not
+   delete the old folder or nest a second Handy Trainer folder inside it.
+3. Launch Start Trainer.bat from the original folder. Confirm 0.26.0
+   beside Exit. Check your saved examples and folder. If you see an empty
+   cache, exit and confirm you opened the original installation.
+4. No Qwen or new training needed. In step 4 choose Preview changes.
+   Leave richer features off to reuse existing data. Turn them on only
+   to fill missing features with the media connected. The first preview
+   with enough data fixes a benchmark cohort for later comparisons.
+5. Compare strict and corroborated modes by selecting the other mode and
+   previewing again. Corroborated can recover sparse views only after
+   separate validation. Check the proposed changes, held-out errors and
+   category mistakes. Editing labels invalidates the preview.
+6. Save 0.26 library writes motion_library.personal-026.json. Import it
+   in Marinara only when ready. To go back, import your old library.
+   The 0.25 Build personal library button still runs the previous model.
+7. Resume analysis with your usual folder, model and interval. Leave
+   Recheck off. CPU and CUDA can share the installed CUDA environment.
+   Use device tests a switch. Install / repair changes installed packages.
 
-Optional adaptive matching in version 0.25.0
+Optional adaptive matching in version 0.26.0
 After saving checks, select Adaptive matching in step 4 and click Build
 adaptive library. Import motion_library.adaptive.json. Suggested checks
 opens a short list of useful intervals. After saving more labels, build
@@ -42,7 +46,7 @@ First installation
 6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
    and select the file you just built. Use Exit on the trainer page when done.
 
-Optional automatic mode for version 0.25.0
+Optional automatic mode for version 0.26.0
 Enable Automatic consensus for unresolved intervals before training.
 Skip step 5 and choose Build consensus library. For existing hybrid training
 you can build immediately, offline. Import motion_library.consensus.json

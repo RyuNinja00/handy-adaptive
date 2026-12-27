@@ -24,3 +24,6 @@ tests/review_page.png
 tests/marinara_pictures.png
 
 .hybrid/
+
+motion_library.*.json
+motion_library.*.json.previous

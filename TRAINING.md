@@ -13,7 +13,18 @@
 
 ### Personal classifier
 
-**Updating an existing Windows trainer.** Save your edits and exit. Back up the installation. Extract the 0.25.0 trainer ZIP and copy the contents of its Handy Trainer folder into your existing one. Keep `handy_cache` (including `visual.sqlite3`) and `.hybrid`. Alternatively extract separately, copy the cache and install the classifier via **Advanced options → Repair / switch** if needed. Confirm the version beside Exit. No extension update is required.
+**Updating an existing Windows trainer.** Save your edits and exit. Back up the installation. Extract the 0.26.0 trainer ZIP and copy the contents of its Handy Trainer folder into your existing one. Keep `handy_cache` (including `visual.sqlite3`) and `.hybrid`. Alternatively extract separately, copy the cache and install the classifier via **Advanced options → Install / repair** if needed. Confirm the version beside Exit. No extension update is required.
+
+**Preview in 0.26**
+
+1. Open the updated trainer from the existing folder. Confirm the old checks appear. Save and close open review tabs. You can keep Qwen unloaded. Start with richer features unchecked. Previously stored features are reused automatically.
+2. In step 4 run **Preview changes**. Strict mode checks direct evidence. Corroborated mode also tests incomplete views against independently checked examples. Choose a mode and preview again to compare. Only the latest preview can be saved.
+3. Inspect fixed proposal counts, independent audit errors, confusions and reasons per category. The first eligible preview locks a local set of checks. Edits to this set disable the fixed comparison. If needed, exit, rename `handy_cache/benchmark-026.json` and preview to start a different baseline. Keep the original for comparison.
+4. Open selected intervals by timestamp or filter Review labels by personal corrections. The preview lists decisions before motif sampling. Standard quality, rating and library size limits still apply. Background refresh updates suggestions only. Changed labels require a fresh preview. No verified changes can still be a valid result.
+5. Choose **Save 0.26 library** to write `motion_library.personal-026.json`. The previous 0.26 export is kept with a .previous suffix. The other builds and original analyses stay in place. Import the new file to use it. To roll back, reimport an older export.
+6. For a device switch on an installed CUDA build choose the desired classifier and click **Use device**. A failed test keeps the previous selection. A CPU-only PyTorch installation needs **Install / repair** once to add CUDA. Keep the same device and settings on a partial video to maximize prediction reuse.
+
+**Original 0.25 comparison workflow**
 
 1. Choose **Check folder** with your existing media folder. Leave Recheck off. In step 4 click **Build personal library** with richer features unchecked. No LM Studio call, video rescan or initial Fill missing examples step is necessary. This uses the whole saved cache, including partial analyses. The folder locates media for playback and the optional richer pass.
 2. Read **Last personal library build** and **Results by category**. Compare fixes, incorrect changes, and remaining unknowns. The classifier can offer review suggestions even if no category qualifies for automatic changes. The earlier visual memory score measures a different model and uses a smaller sample.
@@ -120,7 +131,7 @@ If the check fails, open the same path in File Explorer and sign in there. Run t
 
 - **Python missing** — Accept the offer to install Python 3.12 with WinGet, or install [64-bit Python 3.12](https://www.python.org/downloads/windows/) with pip and Tcl/Tk. Versions 3.10 through 3.13 are supported. Reopen Start Trainer after a manual install.
 - **No model** — Check that your LM Studio server is running on port 1234. Click **Retry**. If authentication is on, enter the key and retry. The page checks a test image before analyzing your videos.
-- **Installation** — Allow internet access and several GB of free space. Setup installs Python dependencies and FFmpeg in .hybrid and verifies about 1.22 GB of model weights. **Advanced options → Repair / switch** retries setup or switches devices. CUDA requires a compatible NVIDIA driver and enough free VRAM for both models.
+- **Installation** — Allow internet access and several GB of free space. Setup installs Python dependencies and FFmpeg in .hybrid and verifies about 1.22 GB of model weights. **Advanced options → Install / repair** reinstalls packages. Use **Use device** for a runtime switch within a compatible environment. CUDA requires a compatible NVIDIA driver and enough free VRAM for both models.
 - **Stop or resume** — Click **Stop & save** and wait for confirmation. Start again with the same folder, model, interval and Recheck setting. Saved work is reused. Keep the launcher open while training or reviewing.
 - **No usable labels** — Check the matched filenames and look at handy_cache/unpaired.txt if skips are reported. In review, save corrections for intervals with usable movement. Rebuild after editing. Review and build work with LM Studio off.
 - **Privacy** — The page connects to LM Studio at 127.0.0.1 on port 1234. Use a local vision model. The launcher remembers your folder, model and interval locally. It does not write your key to preferences. The cache and library can contain paths, labels and model notes. Keep them private.

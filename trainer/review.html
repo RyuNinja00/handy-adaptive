@@ -111,7 +111,7 @@
         <option value="latest">Latest retry</option>
         <option value="recovered">Recovered on retry</option>
         <option value="learned">Personal suggestions</option>
-        <option value="included">Personal corrections in export</option>
+        <option value="included">Personal corrections · preview or export</option>
         <option value="adaptive">Adaptive corrections</option>
         <option value="weak">Low confidence (under 75%)</option>
         <option value="unchecked">Unreviewed predictions</option>
@@ -369,7 +369,7 @@ function renderRows() {
     const match = label && label !== r.act
       ? `<button data-use="${i}" title="Apply and check this row">Use ${esc(label)}</button> <span>${h?.candidate ? esc(h.origin) : 'Visual memory'}</span>`
       : label ? '<span class="badge grey">Visual match</span>' : '';
-    const why = h ? `<span class="badge grey">${esc(h.kind)} · ${h.accepted?'included in personal export':esc(h.reason.replaceAll('_',' '))}</span>` : '';
+    const why = h ? `<span class="badge grey">${esc(h.kind)} · ${h.v26 ? esc(h.accepted?'selected in 0.26':('Export proposal '+(h.proposed||'—')+' · '+h.blockers.join(', ').replaceAll('_',' ')+(h.review_conflict?' · suggestion: '+h.review_conflict.replaceAll('_',' '):''))) : h.accepted?'included in personal export':esc(h.reason.replaceAll('_',' '))}</span>` : '';
     const broad = !r.checked && r.act==='unknown' && r.broad
       ? `<button data-broad="${i}">Use ${esc(r.broad.label)}</button><span>${esc(r.broad.detail)}</span>` : '';
     const conf = r.source === 'manual' ? '<span class="badge grey">your label</span>' : r.act === 'oral_unspecified' ? '<span class="badge warn">Broad label</span>' : r.act === 'unknown' ? '' : r.source === 'vlm' ? `<span class="badge ${r.confidence < 0.6 ? 'warn' : 'grey'}">model ${Math.round(r.confidence * 100)}%</span>` : '';

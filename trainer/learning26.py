@@ -12,6 +12,7 @@ import numpy as np
 import hybrid
 import personal as prev
 import visual
+import recovery27 as recovery_rules
 
 
 def family(label):
@@ -193,7 +194,7 @@ def recovery(t, w, kind, p):
     return True
 
 
-def calibrate(t, results):
+def calibrate(t, results, mode="strict"):
     rules = prev.rulebook(t, results)
     # Keep sparse-evidence qualification separate from clear-view precision.
     for label, rule in rules.items():
@@ -213,10 +214,23 @@ def calibrate(t, results):
                                         sources=len(sources), margin=margin)
             if ok:
                 break
+    if mode in recovery_rules.MODES:
+        recovery_rules.calibrate(t, results, rules)
     return rules
 
 
 def decide(t, w, kind, p, rules, old, mode):
+    if mode in recovery_rules.MODES:
+        if old != "unknown":
+            return ["existing_label"], "abstain"
+        issues, route = decide(t, w, kind, p, rules, old, "supported")
+        if not issues or not p:
+            return issues, route
+        if recovery_rules.supported(t, w, kind, p):
+            if rules.get(p[0], {}).get("validated", {}).get("eligible"):
+                return [], "validated"
+            issues.append("unknown_validation")
+        return issues, route
     if not p:
         return ["no_prediction"], "abstain"
     label, gap, top = p
@@ -253,6 +267,8 @@ def audit(t, samples, check, mode):
     """Outer test recordings never participate in fitting or threshold selection."""
     out = dict(tested=0, changed=0, before=0, after=0, gained=0, lost=0,
                unresolved=0, accepted_errors=0, abstained=0, per_label={})
+    if mode in recovery_rules.MODES:
+        out.update(unknowns=0, validation_errors=Counter(), comparison={key: dict(filled=0, errors=0) for key in ("v26", "v27")})
     sources = sorted({s.source for s in samples})
     if len(sources) < 3:
         return out
@@ -263,13 +279,22 @@ def audit(t, samples, check, mode):
         test = [s for s in samples if s.source in held and s.old]
         if not test:
             continue
-        rules = calibrate(t, list(trials(train, check)))
+        rules = calibrate(t, list(trials(train, check)), mode)
         head = Head(train)
         for j in range(0, len(test), 256):
             rows = test[j:j+256]
             for s, p in zip(rows, head.predict(np.stack([s.x for s in rows]))):
-                blocked, _ = decide(t, s.row, s.kind, p, rules, s.old, mode)
+                blocked, route = decide(t, s.row, s.kind, p, rules, s.old, mode)
                 y = s.old if blocked else p[0]
+                if mode in recovery_rules.MODES and s.old == "unknown":
+                    out["unknowns"] += 1
+                    if route == "validated" and y != s.label:
+                        out["validation_errors"][y] += 1
+                    previous, _ = decide(t, s.row, s.kind, p, rules, s.old, "supported")
+                    for key, skip in (("v26", previous), ("v27", blocked)):
+                        if not skip:
+                            out["comparison"][key]["filled"] += 1
+                            out["comparison"][key]["errors"] += int(p[0] != s.label)
                 out["tested"] += 1
                 out["changed"] += y != s.old
                 out["before"] += s.old == s.label
@@ -317,15 +342,18 @@ def benchmark(t, samples, cache, check):
 class Personal26(prev.Personal):
     def __init__(self, t, memory, emit, extract, training_dir, mode, quick=False):
         super().__init__(t, memory, emit, extract, training_dir, quick)
-        if mode not in ("strict", "supported"):
+        if mode not in ("strict", "supported", *recovery_rules.MODES):
             raise ValueError("Unknown personal classifier mode")
         self.mode = mode
         self.report.update(version=4, mode=mode, blockers={}, evidence_counts=Counter())
         self.admitted = {}
+        self.verifier = None
+        if mode in recovery_rules.MODES:
+            self.report.update(release="0.27", routes=Counter(), verification=Counter())
 
     def annotate(self, data, i):
         return dict(data["windows"][i], _neighbors=neighbors(self.t, data["windows"], i),
-                    _recording=data.get("fingerprint") or self.t.stored_fingerprint(data))
+                    _video=data["video"], _recording=data.get("fingerprint") or self.t.stored_fingerprint(data))
 
     def fit(self, files):
         self.emit("Reading checked examples and cached features")
@@ -346,11 +374,18 @@ class Personal26(prev.Personal):
         self.emit("Calibrating each category on held-out recordings")
         results = list(trials(samples, self.check))
         self.report.update(summarize(results))
-        labels = calibrate(self.t, results)
-        self.report.update(labels=labels, eligible=[name for name, r in labels.items()
-                           if r["eligible"] or self.mode == "supported" and r["recovery"]["eligible"]])
+        labels = calibrate(self.t, results, self.mode)
         self.emit("Testing rules with independent recordings")
         self.report["audit"] = audit(self.t, samples, self.check, self.mode)
+        # A failed outer test vetoes the new rule for this category.
+        # Keep the pre-veto errors in the report instead of hiding misses.
+        for name in self.report["audit"].get("validation_errors", {}):
+            labels[name]["validated"].update(eligible=False, veto=True)
+        if self.verifier:
+            self.verifier.prepare(results, labels, self.sources, decide, self.report)
+        self.report.update(labels=labels, eligible=[name for name, r in labels.items()
+                           if r["eligible"] or self.mode != "strict" and r["recovery"]["eligible"]
+                           or r.get("validated", {}).get("eligible")])
         self.folds = {src: i % 5 for i, src in enumerate(sorted({s.source for s in samples}))}
 
     def admits(self, w, label):
@@ -396,6 +431,23 @@ class Personal26(prev.Personal):
                 why.append("local_disagreement")
             if w["_neighbors"] and w["_neighbors"] != label:
                 why.append("neighbor_disagreement")
+            verification = None
+            if self.mode in recovery_rules.MODES and not self.preview and old == "unknown":
+                self.counts["unknowns"] += 1
+                if (why and not {"local_disagreement", "neighbor_disagreement"}.intersection(why)
+                        and recovery_rules.can_verify(self.t, w, kind, p, self.report["labels"])):
+                    self.counts["candidates"] += 1
+                    if self.verifier:
+                        self.check()
+                        verification = (self.verifier.read(data, w, label)
+                                        if self.verifier.allowed(label, self.check) else "verification_veto")
+                        self.report["verification"][verification] += 1
+                        if verification == "verified":
+                            why, route = [], "verified"
+                    else:
+                        verification = "ready_to_verify"
+                if not why:
+                    self.report["routes"][route] += 1
             if self.preview:
                 why = ["suggestion_only"]
             candidate, origin = None, ""
@@ -427,12 +479,16 @@ class Personal26(prev.Personal):
                         margin=p[1] if p else None, blockers=why, evidence=hard+weak,
                         neighbor=w["_neighbors"], local=near[0] if near else None,
                         review_conflict=self.t.inference_conflict(w, candidate) if candidate else None)
+            if self.mode in recovery_rules.MODES:
+                hint.update(release="0.27", verification=verification, route=route if not why else None)
             hints.append(hint)
             if why and candidate:
                 priority = (3 + 2*((old, candidate) in errors or (candidate, old) in errors)
                             + 2*(candidate in self.report["eligible"] and old == "unknown")
                             + int(self.report["support"].get(candidate, 0) < 3)
                             + int(bool(weak)) + int("local_disagreement" in why))
+                if self.mode in recovery_rules.MODES and old == "unknown":
+                    priority += 8 if "unknown_validation" in why else 4 if verification else 0
                 review.append((priority, hint))
         self.hints[sid] = hints
         picked = []
@@ -446,10 +502,14 @@ class Personal26(prev.Personal):
 
 
 def run(t, cache, memory, emit, extract=None, folder=None, taste=None,
-        mode="strict", background=None):
+        mode="strict", background=None, verify_args=None):
     import release26
     revision = release26.inputs(t, cache, taste)
     model = Personal26(t, memory, emit, extract, folder, mode, background is not None)
+    if mode == "verify" and background is None:
+        if verify_args is None:
+            raise ValueError("Choose a local vision model for verification.")
+        model.verifier = recovery_rules.Verifier(t, verify_args, emit, model.counts)
     if background is not None:
         files = sorted(t.analysis_files(str(cache)).values())
         model.fit(files)
@@ -468,5 +528,6 @@ def run(t, cache, memory, emit, extract=None, folder=None, taste=None,
         model.check()
         if release26.inputs(t, cache, taste) != revision:
             raise ValueError("Saved inputs changed. Preview again.")
-        release26.save_preview(t, cache, report, model.hints, out.read_bytes(), revision)
+        release26.save_preview(t, cache, report, model.hints, out.read_bytes(), revision,
+                               release26.suffix(mode))
     return report

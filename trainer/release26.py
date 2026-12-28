@@ -6,6 +6,17 @@ from pathlib import Path
 import tempfile
 
 
+def suffix(mode):
+    return "027" if mode in ("validated", "verify") else "026"
+
+
+def active(cache):
+    for version in ("027", "026"):
+        if (cache / ("active-" + version)).is_file():
+            return version
+    return None
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -17,23 +28,23 @@ def inputs(t, cache, taste):
     return result
 
 
-def save_preview(t, cache, report, hints, library, revision):
+def save_preview(t, cache, report, hints, library, revision, version="026"):
     # Report last, so a partial staging write cannot pass the publish checks.
     report.update(stamp=revision[0], inputs=revision, digest=digest(library), staged=True)
-    name = cache / "preview-026.library"
+    name = cache / f"preview-{version}.library"
     tmp = name.with_suffix(".tmp")
     tmp.write_bytes(library)
     os.replace(tmp, name)
-    t.write_json(str(cache/"personal-review-026.json"),
+    t.write_json(str(cache/f"personal-review-{version}.json"),
                  dict(stamp=report["stamp"], videos=hints, preview=True, version=4),
                  separators=(",", ":"))
-    t.write_json(str(cache/"personal-026.json"), report, indent=1)
+    t.write_json(str(cache/f"personal-{version}.json"), report, indent=1)
 
 
-def publish(t, cache, destination, taste, expected):
-    report = json.loads((cache/"personal-026.json").read_bytes())
-    library = (cache/"preview-026.library").read_bytes()
-    if (not report.get("staged") or digest(library) != expected or report["digest"] != expected
+def publish(t, cache, destination, taste, expected, version="026"):
+    report = json.loads((cache/f"personal-{version}.json").read_bytes())
+    library = (cache/f"preview-{version}.library").read_bytes()
+    if (suffix(report.get("mode")) != version or not report.get("staged") or digest(library) != expected or report["digest"] != expected
             or inputs(t, cache, taste) != report["inputs"]):
         raise ValueError("Preview has changed. Preview again before saving.")
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
@@ -45,5 +56,5 @@ def publish(t, cache, destination, taste, expected):
             os.replace(old, str(destination)+".previous")
         os.replace(ready, destination)
     report["staged"] = False
-    t.write_json(str(cache/"personal-026.json"), report, indent=1)
+    t.write_json(str(cache/f"personal-{version}.json"), report, indent=1)
     return report

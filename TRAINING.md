@@ -13,9 +13,16 @@
 
 ### Personal classifier
 
-**Updating an existing Windows trainer.** Save your edits and exit. Back up the installation. Extract the 0.26.0 trainer ZIP and copy the contents of its Handy Trainer folder into your existing one. Keep `handy_cache` (including `visual.sqlite3`) and `.hybrid`. Alternatively extract separately, copy the cache and install the classifier via **Advanced options → Install / repair** if needed. Confirm the version beside Exit. No extension update is required.
+**Updating an existing Windows trainer.** Save your edits and exit. Back up the installation. Extract the 0.27.0 trainer ZIP and copy the contents of its Handy Trainer folder into your existing one. Keep `handy_cache` (including `visual.sqlite3`) and `.hybrid`. Alternatively extract separately, copy the cache and install the classifier via **Advanced options → Install / repair** if needed. Confirm the version beside Exit. No extension update is required.
 
-**Preview in 0.26**
+**Recover unknowns in 0.27**
+
+1. Save and close review tabs. In step 4 choose **Recover unknowns · offline**, then **Preview changes**. Start with richer features off. Enable them with your videos connected if checks lack features. No new weights or initial training run are required.
+2. Compare the two offline rules on the same previously unknown checks. Watch wrong recoveries and coverage together. Expand **Selected intervals** to inspect a decision. These counts precede motif selection. The original review rows stay unknown unless you explicitly check them.
+3. Optional for remaining candidates — select your local vision model in step 2, keep videos accessible and choose **Recover unknowns + verify in LM Studio**. **Preview + verify** includes the offline pass. This sends new frame samples only to the configured local LM Studio service and may take time. Stop and resume with the same settings. Successful reads, including disagreements, are cached in handy_cache/verification-027. For each qualifying category it also tries up to 12 earlier manual checks using predictions from models trained on other recordings. One false confirmation blocks that category for this verification pass. Spot checks can be sparse or unavailable and are separate from the independent offline audit.
+4. **Save 0.27 library** publishes the staged preview as `motion_library.personal-027.json`. A prior 0.27 export is backed up with suffix `.previous`. Import the file in Marinara. To roll back, import your earlier library. New manual checks require another preview. The diagnostic logs are `handy_cache/personal-027.json` and `handy_cache/personal-review-027.json`. Keep your cache private.
+
+**Earlier preview modes in 0.26**
 
 1. Open the updated trainer from the existing folder. Confirm the old checks appear. Save and close open review tabs. You can keep Qwen unloaded. Start with richer features unchecked. Previously stored features are reused automatically.
 2. In step 4 run **Preview changes**. Strict mode checks direct evidence. Corroborated mode also tests incomplete views against independently checked examples. Choose a mode and preview again to compare. Only the latest preview can be saved.

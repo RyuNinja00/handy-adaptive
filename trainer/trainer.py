@@ -2224,7 +2224,7 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    for filename in ("motion_library.personal-026.json", "motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
+    for filename in ("motion_library.personal-027.json", "motion_library.personal-026.json", "motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
         try:
             with open(os.path.join(root, filename), encoding="utf-8") as f:
                 for e in json.load(f).get("acts", {}).values():
@@ -2271,7 +2271,10 @@ def analysis_stamp(cache):
 def review_hints(cache,sid):
     hints = {}
     try:
-        active = "personal-review-026.json" if os.path.isfile(os.path.join(cache, "active-026")) else "personal-review.json"
+        import release26
+        from pathlib import Path
+        version = release26.active(Path(cache))
+        active = f"personal-review-{version}.json" if version else "personal-review.json"
         with open(os.path.join(cache, active),encoding="utf-8") as f:
             saved = json.load(f)
         if saved.get("stamp") == analysis_stamp(cache):

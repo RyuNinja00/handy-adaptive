@@ -1,6 +1,6 @@
-Handy Adaptive trainer  |  Windows  |  0.26.0
+Handy Adaptive trainer  |  Windows  |  0.27.0
 
-Updating 0.25 with saved work
+Updating 0.25 or 0.26 with saved work
 1. Click Stop & save if training. Wait for Stopped, save open reviews
    and click Exit. Back up the original Handy Trainer folder.
 2. Extract All to a temporary folder. Open the extracted Handy Trainer
@@ -8,25 +8,27 @@ Updating 0.25 with saved work
    Merge folders and replace the matching program files. Keep handy_cache,
    .hybrid, your profile and all existing JSON files in place. Do not
    delete the old folder or nest a second Handy Trainer folder inside it.
-3. Launch Start Trainer.bat from the original folder. Confirm 0.26.0
+3. Launch Start Trainer.bat from the original folder. Confirm 0.27.0
    beside Exit. Check your saved examples and folder. If you see an empty
    cache, exit and confirm you opened the original installation.
-4. No Qwen or new training needed. In step 4 choose Preview changes.
-   Leave richer features off to reuse existing data. Turn them on only
-   to fill missing features with the media connected. The first preview
-   with enough data fixes a benchmark cohort for later comparisons.
-5. Compare strict and corroborated modes by selecting the other mode and
-   previewing again. Corroborated can recover sparse views only after
-   separate validation. Check the proposed changes, held-out errors and
-   category mistakes. Editing labels invalidates the preview.
-6. Save 0.26 library writes motion_library.personal-026.json. Import it
-   in Marinara only when ready. To go back, import your old library.
-   The 0.25 Build personal library button still runs the previous model.
+4. In step 4, choose Recover unknowns - offline from Evidence, then
+   Preview changes. Stored rich features are reused with the box off.
+   If some are missing, connect the original videos and check Read richer
+   frame features. No need to train the videos again.
+5. For more coverage load Qwen in local LM Studio, select it in step 2,
+   connect the original video folder, choose Recover unknowns + verify
+   in LM Studio and click Preview + verify. This includes the offline
+   pass. It can take time. Completed reads are cached for resuming.
+6. Expand Selected intervals to check individual decisions. Save 0.27
+   library writes motion_library.personal-027.json. Import this file in
+   Marinara to use it. Your original labels stay as reviewed and the
+   original unknowns remain available for future comparisons. To roll
+   back, import your old library. Strict and Corroborated still use 0.26.
 7. Resume analysis with your usual folder, model and interval. Leave
    Recheck off. CPU and CUDA can share the installed CUDA environment.
    Use device tests a switch. Install / repair changes installed packages.
 
-Optional adaptive matching in version 0.26.0
+Optional adaptive matching in version 0.27.0
 After saving checks, select Adaptive matching in step 4 and click Build
 adaptive library. Import motion_library.adaptive.json. Suggested checks
 opens a short list of useful intervals. After saving more labels, build
@@ -46,7 +48,7 @@ First installation
 6. In Marinara, open Handy Adaptive settings, choose Import motion_library.json
    and select the file you just built. Use Exit on the trainer page when done.
 
-Optional automatic mode for version 0.26.0
+Optional automatic mode for version 0.27.0
 Enable Automatic consensus for unresolved intervals before training.
 Skip step 5 and choose Build consensus library. For existing hybrid training
 you can build immediately, offline. Import motion_library.consensus.json

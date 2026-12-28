@@ -58,7 +58,7 @@ details select{flex-basis:200px}
 </style>
 <main>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3" aria-hidden="true"><path d="M3 15h4l4-10 7 20 4-10h5"/></svg>Handy Adaptive</div>
-<div class="row"><span class="small">Local trainer · 0.26.0</span><button class="ghost" id="quit">Exit</button></div></header>
+<div class="row"><span class="small">Local trainer · 0.27.0</span><button class="ghost" id="quit">Exit</button></div></header>
 <div id="app">
 <h1>Train your motion library</h1>
 <p>New videos? Start with step 1. Saved reviews? Go straight to step 4. Keep the launcher open.</p>
@@ -112,11 +112,13 @@ details select{flex-basis:200px}
 <div class="spread"><strong>Saved examples · quick review</strong><button id="learn" hidden>Fill missing examples</button></div>
 <p id="examples" class="small"></p><p id="learnStatus" class="small"></p>
 <div class="refine pad">
-<div class="spread"><strong>Personal classifier · 0.26</strong><button class="primary" id="stage26" disabled>Preview changes</button></div>
+<div class="spread"><strong>Personal classifier · 0.27</strong><button class="primary" id="stage26" disabled>Preview changes</button></div>
 <div class="row pad"><label for="policy">Evidence</label><select id="policy">
 <option value="strict">Strict · require direct evidence</option>
-<option value="supported">Corroborated · also test sparse views</option></select></div>
-<p class="small pad">Preview from your saved checks without LM Studio. Corroborated mode can fill unknowns from incomplete views after a separate accuracy test. Contradictions still require review. Save the preview to create motion_library.personal-026.json.</p>
+<option value="supported">Corroborated · 0.26</option>
+<option value="validated">Recover unknowns · offline</option>
+<option value="verify">Recover unknowns + verify in LM Studio</option></select></div>
+<p class="small pad"><span id="policyHelp"></span></p>
 <label class="pad" style="display:block"><input type="checkbox" id="dense"> Read richer frame features from original videos</label>
 <p class="small">Optional slower pass. Reads four frames per relevant interval and caches them as local features. Stop and resume with the same option.</p>
 <label class="pad" style="display:block"><input type="checkbox" id="auto" checked> Refresh suggestions in the background after saving checks</label>
@@ -134,6 +136,7 @@ details select{flex-basis:200px}
 <strong id="reportTitle">Last refinement</strong>
 <div id="newReport" hidden>
 <div class="pad spread"><span class="small" id="modeNote"></span><button class="primary" id="publish26" disabled>Save 0.26 library</button></div>
+<div id="recoverySummary" class="pad small"></div>
 <details class="pad"><summary id="changeCount"></summary><div class="small" id="changeList" style="max-height:275px;overflow:auto"></div></details>
 <details open class="pad"><summary>Fixed comparison · same checked intervals</summary><div id="paired" class="small"></div></details>
 <details class="pad"><summary>Most frequent mistakes · checked → proposed</summary><div id="confusions" class="small"></div></details>
@@ -199,28 +202,61 @@ function render26(report,busy){
   $("runtime").disabled=busy||!state.device||state.device===$("device").value;
   $("stage26").disabled=busy||!state.cache||!state.device;
   $("policy").disabled=busy;
+  const mode=$("policy").value;
+  if(mode==="verify" && (probing||!$("model").value))$("stage26").disabled=true;
+  $("policyHelp").textContent=mode==="verify" ?
+    "Reuses offline results and checks strong unresolved candidates on different frames through local LM Studio. Also tests up to 12 saved checks per candidate category and blocks that category on a false confirmation. Select a vision model in step 2 and connect your videos. Completed reads are cached. This can take a while." :
+    mode==="validated" ? "Start here to recover unknowns from saved evidence. Uses checked examples and cached features. Existing predictions and manual labels stay unchanged. No LM Studio needed." :
+    "Earlier 0.26 export. For the new classifier, choose Recover unknowns above. Strict requires direct evidence. Corroborated also tests sparse views.";
+  $("stage26").textContent=mode==="verify"?"Preview + verify":"Preview changes";
   $("newReport").hidden=!modern;
   if(!modern)return;
-  const mismatch=$("policy").value!==report.mode;
+  const mismatch=mode!==report.mode;
+  const latest=report.release==="0.27";
+  $("publish26").textContent=latest?"Save 0.27 library":"Save 0.26 library";
   $("publish26").disabled=busy||!report.staged||report.stale||mismatch;
   $("modeNote").textContent=report.stale||mismatch?"Inputs changed. Preview again.":
-    report.staged?"Preview only · "+report.mode:"Saved · "+report.mode;
+    (report.staged?"Preview saved locally · export pending":"Library saved")+" · "+report.mode;
   const lines=(id,items)=>{
     const box=$(id);box.replaceChildren();
     for(const txt of items){const el=document.createElement("p");el.textContent=txt;box.append(el)}
     if(!items.length)box.textContent="None in this run.";
   };
+  const info=$("recoverySummary");
+  info.hidden=!latest;
+  if(latest){
+    const c=report.counts, audit=report.audit, routes=report.routes;
+    const feedback=[
+      (c.filled||0)+" of "+(c.unknowns||0)+" unknown intervals selected for the personal library. Your saved labels are unchanged.",
+      "Direct "+(routes.strict||0)+" · corroborated "+(routes.corroborated||0)+" · validated on previous unknowns "+(routes.validated||0)+" · verified in LM Studio "+(routes.verified||0)
+    ];
+    if(audit.unknowns){
+      feedback.push("Offline comparison on "+audit.unknowns+" previously unknown checks from held-out recordings, before the same-video veto. Fresh LM Studio reads are outside this test.");
+      for(const [key,values] of Object.entries(audit.comparison)){
+        const {filled,errors}=values;
+        feedback.push((key==="v26"?"0.26":"0.27")+" · "+(filled-errors)+" correct · "+errors+" wrong · "+(audit.unknowns-filled)+" left unknown · "+(100*filled/audit.unknowns).toFixed(1)+"% coverage"+(filled?" · "+(100*(filled-errors)/filled).toFixed(1)+"% precision":""));
+      }
+    }else feedback.push("No independent test of previously unknown intervals yet.");
+    if(report.mode==="validated" && c.candidates)feedback.push(c.candidates+" candidates can get a second look. Choose Recover unknowns + verify in LM Studio and preview again.");
+    if(report.mode==="verify")feedback.push((c.fresh_reads||0)+" new checks · "+(c.reused_reads||0)+" cached. "+Object.entries(report.verification).map(([k,n])=>k.replaceAll("_"," ")+" "+n).join(" · "));
+    for(const [label,v] of Object.entries(report.verification_checks||{})){
+      feedback.push(label+" · verification spot check · "+v.correct+" correct · "+v.errors+" wrong · "+(v.tested-v.correct-v.errors)+" abstained · "+v.unavailable+" unavailable"+(v.errors?" · blocked":!v.tested?" · no comparable checks":""));
+    }
+    if(!c.filled&&!c.candidates)feedback.push("No additional recoveries passed the checks. Review Suggested checks below and preview again.");
+    if(audit.accepted_errors)feedback.push("Review the held-out errors below before saving.");
+    lines("recoverySummary",feedback);
+  }
   const list=$("changeList"); list.replaceChildren();
   $("changeCount").textContent="Selected intervals before motif sampling · "+report.changes.length;
   if(!report.stale)for(const d of report.changes){
     const a=document.createElement("a"), row=document.createElement("p");
-    a.href="/?"+new URLSearchParams({v:d.source.replace(/\.analysis\.json$/,""),at:d.start});a.target="_blank";a.rel="noopener";
+    a.href="/?"+new URLSearchParams({v:d.source.replace(/\.analysis\.json$/,""),at:d.start,filter:"included"});a.target="_blank";a.rel="noopener";
     a.textContent=d.source.replace(/\.analysis\.json$/,"")+" · "+d.start+"–"+d.end+"s";
     row.append(a," · "+d.original+" → "+d.label+" · "+d.reason);list.append(row);
   }
   const f=report.fixed;
   const score=(name,m)=>name+" · "+m.correct+" correct / "+m.offered+" proposals · "+(m.tested-m.offered)+" abstentions · "+Math.round(100*m.offered/m.tested)+"% coverage";
-  lines("paired", f.size?[f.size+" fixed examples. This compares classifier proposals before export rules.", score("0.25",f.baseline),score("0.26",f.current)]:[f.status]);
+  lines("paired", f.size?[f.size+" fixed examples. This compares classifier proposals before export rules.", score("0.25",f.baseline),score(latest?"0.26 / 0.27 shared classifier":"0.26",f.current)]:[f.status]);
   lines("confusions",report.confusions.map(m=>m.actual+" → "+m.proposed+" · "+m.count));
   lines("vetoes",Object.entries(report.blockers).filter(([,v])=>Object.keys(v).length).map(([label,v])=>label+" · "+Object.entries(v).sort((a,b)=>b[1]-a[1]).map(([k,n])=>k.replaceAll("_"," ")+" "+n).join(" · ")));
 }
@@ -241,7 +277,7 @@ function learning(busy){
   if(report){
     const c=report.counts, f=report.features||{};
     $("reportTitle").textContent=report.stale?"Rebuild to refresh this earlier report":
-       report.version===4&&report.personal?"Personal classifier · 0.26":report.personal?"Last personal library build":"Last refinement";
+       report.version===4&&report.personal?"Personal classifier · "+(report.release||"0.26"):report.personal?"Last personal library build":"Last refinement";
     $("featureSummary").textContent=report.personal?
        report.fitted+" training rows in the full model · "+(f.dense||0)+" rich · "+(f.compact||0)+" compact · "+(f.evidence||0)+" evidence only among usable checks. "+
        (c.suggestions||0)+" review suggestions. "+(c.bridged||0)+" gaps filled between matching checks. "+
@@ -253,8 +289,9 @@ function learning(busy){
        "At least 10 distinct 12-second blocks across two independent sources, 95% correct overall and 90% in each source. Revising a prediction needs five correct examples of that correction across two sources. Same-video suggestions need your review.":
        "Each label needs at least 20 distinct time blocks across 3 sources at 95% precision. Replacing existing predictions requires extra evidence of successful corrections.";
     if(report.version===4&&report.personal)$("requirements").append(" Sparse recovery needs ten error-free 12-second blocks on previously unknown intervals with two or more blocks in each of at least two independent recordings.");
+    if(report.release==="0.27")$("requirements").textContent="Only unknowns can change. Direct evidence uses the previous validation rules. The new offline rule requires 10 error-free 12-second blocks of previously unknown checks, including two blocks in each of two recordings. LM Studio verification requires a qualified direct category and a matching blind read.";
     $("auditBox").hidden=!report.adaptive;
-    $("logName").textContent=report.version===4&&report.personal?"personal-026.json":report.personal?"personal.json":report.adaptive?"adaptive.json":"refinement.json";
+    $("logName").textContent=report.release==="0.27"?"personal-027.json":report.version===4&&report.personal?"personal-026.json":report.personal?"personal.json":report.adaptive?"adaptive.json":"refinement.json";
     if(report.adaptive){
       const a=report.audit;
       $("audit").textContent=(c.bridged||0)+" short gaps filled. "+(a.tested?
@@ -327,6 +364,9 @@ function learning(busy){
         (report.personal?"score gap "+r.margin+" · ":"")+(r.replace?(r.replace_from?"Can revise "+r.replace_from.join(", "):"Fill and revise"):r.eligible?"Fill unknowns":"Needs more evidence");
       if(r.recovery)line.append(" · sparse views "+r.recovery.hits+"/"+r.recovery.blocks+
         (r.recovery.eligible?" validated at gap "+r.recovery.margin+" (corroborated only)":" · needs evidence"));
+      if(r.validated){
+        line.textContent=label+" · direct "+r.hits+"/"+r.blocks+" across "+r.sources+" sources"+(r.eligible?" (qualified)":"")+" · sparse "+r.recovery.hits+"/"+r.recovery.blocks+(r.recovery.eligible?" (qualified)":"")+" · previous unknowns "+r.validated.hits+"/"+r.validated.blocks+" across "+r.validated.sources+" sources"+(r.validated.eligible?" (qualified)":r.validated.veto?" (blocked by test error)":" (needs evidence)");
+      }
       $("rules").append(line);
     }
   }

@@ -198,7 +198,7 @@ def worker(job):
         if job["action"] == "stage26" or job.get("v26"):
             import learning26
             learning26.run(t, CACHE, new_memory(), emit, dense if job.get("dense") and not preview else None,
-                           args.training, job.get("taste"), job.get("mode","strict"), job.get("temp"))
+                           args.training, job.get("taste"), job.get("mode","strict"), job.get("temp"), verify_args=args)
             return
         target = job["temp"] if preview else OUT.with_name("motion_library.personal.json")
         personal.run(t,CACHE,target,new_memory(),emit,dense if job.get("dense") and not preview else None,
@@ -323,13 +323,13 @@ class Desktop:
         self.memory = None
         self.learning_error = ""
         self.learn()
-        if (CACHE/"active-026").is_file():
+        if version := release26.active(CACHE):
             try:
-                saved = json.loads((CACHE/"personal-026.json").read_bytes())
+                saved = json.loads((CACHE/f"personal-{version}.json").read_bytes())
                 self.refinement = summary26(saved)
                 self.refinement["stale"] = saved.get("stamp") != t.analysis_stamp(CACHE)
                 if not saved.get("staged"):
-                    self.output = OUT.with_name("motion_library.personal-026.json")
+                    self.output = OUT.with_name(f"motion_library.personal-{version}.json")
             except (OSError, ValueError, TypeError):
                 self.refinement = None
         if exe := ffmpeg():
@@ -366,7 +366,8 @@ class Desktop:
                 rev, job_id = self.revision, self.job_id
             time.sleep(.4)
             try:
-                job = dict(action="preview",v26=(CACHE/"active-026").exists(),folder="",model="",key="",device="cpu",window=3,
+                version = release26.active(CACHE)
+                job = dict(action="preview",v26=bool(version),folder="",model="",key="",device="cpu",window=3,
                            fast=False,no_system=False,recheck=False,stop=str(self.stop),temp=str(temp))
                 env = dict(os.environ,PYTHONUTF8="1")
                 env.pop("VLM_API_KEY",None)
@@ -378,7 +379,7 @@ class Desktop:
                         preview = json.loads(temp.read_text(encoding="utf-8"))
                         if preview["stamp"] != t.analysis_stamp(CACHE):
                             raise ValueError("Cache changed")
-                        os.replace(temp,CACHE/("personal-review-026.json" if job["v26"] else "personal-review.json"))
+                        os.replace(temp,CACHE/(f"personal-review-{version}.json" if job["v26"] else "personal-review.json"))
                         self.background = "Personal suggestions updated. Reopen Review labels. Build again to update your export."
             except (OSError, ValueError, KeyError, subprocess.SubprocessError):
                 with self.lock:
@@ -504,9 +505,13 @@ class Desktop:
                 if job["sid"] not in t.analysis_files(str(CACHE)):
                     raise ValueError("Choose a saved video first.")
             if action in ("stage26","publish26"):
-                job.update(mode=obj.get("mode","strict"),digest=obj.get("digest"),key="")
+                mode = obj.get("mode","strict")
+                if mode not in ("strict","supported","validated","verify"):
+                    raise ValueError("Choose a recovery mode.")
+                job.update(mode=mode, digest=obj.get("digest"),
+                           key=key if mode=="verify" and action=="stage26" else "")
                 if action == "publish26" and (not self.refinement or self.refinement.get("stale")
-                        or not self.refinement.get("staged") or job["digest"] != self.refinement.get("digest")):
+                        or mode != self.refinement.get("mode") or not self.refinement.get("staged") or job["digest"] != self.refinement.get("digest")):
                     raise ValueError("Run Preview changes again first.")
             if action in ("repair","runtime") or not self.device:
                 job["device"] = "cuda" if obj.get("device") == "cuda" else "cpu"
@@ -578,6 +583,18 @@ class Desktop:
                 self.busy = False
                 self.stop.unlink(missing_ok=True)
 
+    def check_vision(self, job):
+        self.update("Checking LM Studio with a test image before using your videos...")
+        found = models(job["key"])
+        if job["model"] not in found.get("models", []):
+            raise ValueError(found.get("error", "Choose a listed vision model. Click Retry to refresh the list."))
+        probe = argparse.Namespace(vlm_url=URL, model=job["model"], api_key=job["key"],
+                                   urlopen=open_local, timeout=120)
+        err = t.self_test(probe)
+        job["no_system"] = getattr(probe, "no_system", False)
+        if err:
+            raise ValueError(t.explain(err))
+
     def perform(self, job):
         action, folder = job["action"], job["folder"]
         if folder and getattr(self, "server", None):
@@ -592,22 +609,29 @@ class Desktop:
             taste = t.find_taste(argparse.Namespace(taste=None, cache=str(CACHE)))
             if not taste and folder and (Path(folder) / "handy-profile.json").is_file():
                 taste = str(Path(folder) / "handy-profile.json")
+            version = release26.suffix(job.get("mode"))
             if action == "publish26":
-                dest = OUT.with_name("motion_library.personal-026.json")
-                self.refinement = summary26(release26.publish(t, CACHE, dest, taste, job["digest"]))
+                dest = OUT.with_name(f"motion_library.personal-{version}.json")
+                self.refinement = summary26(release26.publish(t, CACHE, dest, taste, job["digest"], version))
                 self.output = dest
                 return self.update("Saved "+dest.name+". Earlier libraries are unchanged.",100,"built")
             if action in ("personal", "stage26"):
-                job.update(no_system=False,key="",fast=False,taste=taste)
+                job.update(no_system=False,fast=False,taste=taste)
+                if action == "stage26" and job["mode"] == "verify":
+                    self.check_vision(job)
+                else:
+                    job["key"] = ""
                 self.update("Fitting personal classifier from your checked labels…")
                 self.launch(job)
                 if self.stop.exists():
                     raise t.StopRequested()
                 modern = action == "stage26"
-                report = json.loads((CACHE/("personal-026.json" if modern else "personal.json")).read_bytes())
+                report = json.loads((CACHE/(f"personal-{version}.json" if modern else "personal.json")).read_bytes())
                 if modern:
-                    (CACHE/"active-026").touch()
-                else:
+                    (CACHE/f"active-{version}").touch()
+                if not modern or version == "026":
+                    (CACHE/"active-027").unlink(missing_ok=True)
+                if not modern:
                     (CACHE/"active-026").unlink(missing_ok=True)
                 self.refinement = summary26(report) if modern else {k:v for k,v in report.items() if k not in ("decisions","blocked")}
                 if not modern:
@@ -621,7 +645,7 @@ class Desktop:
                     (HOME/"personal-off").touch()
                 c = report["counts"]
                 if modern:
-                    return self.update("Preview ready. Review changes in step 4, then save your 0.26 library.",100,"built")
+                    return self.update(f"Preview ready. {c.get('filled',0)} unknowns filled. Review changes in step 4, then save your 0.{version[1:]} library.",100,"built")
                 return self.update(f"Personal library ready. {c.get('filled',0)} unknowns filled, "
                                    f"{c.get('replaced',0)} predictions revised, {c.get('suggestions',0)} suggestions for review. "
                                    f"Import {self.output.name}.",100,"built")
@@ -669,16 +693,7 @@ class Desktop:
                 raise t.StopRequested()
             return
         if action != "repair":
-            self.update("Checking LM Studio with a test image before using your videos...")
-            found = models(job["key"])
-            if job["model"] not in found.get("models", []):
-                raise ValueError(found.get("error", "Choose a listed vision model. Click Retry to refresh the list."))
-            probe = argparse.Namespace(vlm_url=URL, model=job["model"], api_key=job["key"],
-                                       urlopen=open_local, timeout=120)
-            err = t.self_test(probe)
-            job["no_system"] = getattr(probe, "no_system", False)
-            if err:
-                raise ValueError(t.explain(err))
+            self.check_vision(job)
         if self.stop.exists():
             raise t.StopRequested()
         if not self.device or action == "repair":

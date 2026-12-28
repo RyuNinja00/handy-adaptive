@@ -241,6 +241,23 @@ def check_page(package, videos, url):
             assert output.read_bytes()==before_save
             assert (package/"motion_library.personal-026.json").read_bytes()==(package/"handy_cache/preview-026.library").read_bytes()
             assert p.is_disabled("#publish26")
+            old=(package/"motion_library.personal-026.json").read_bytes()
+            for policy in ("validated","verify"):
+                if policy=="verify":
+                    p.fill("#key",KEY)
+                    p.click("#retry")
+                    p.wait_for_function("document.querySelector('#model').value==='local-vision'")
+                p.select_option("#policy",policy)
+                p.click("#stage26")
+                p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.refinement?.staged)")
+                assert "Preview ready" in p.inner_text("#message"),p.inner_text("#message")
+                assert p.is_visible("#recoverySummary")
+                assert "Save 0.27 library" in p.inner_text("#publish26")
+                p.click("#publish26")
+                p.wait_for_function("!state.busy && !pending && (state.state==='error'||!state.refinement?.staged)")
+                assert "Saved motion_library.personal-027.json" in p.inner_text("#message"),p.inner_text("#message")
+                assert (package/"motion_library.personal-026.json").read_bytes()==old
+                assert (package/"motion_library.personal-027.json").read_bytes()==(package/"handy_cache/preview-027.library").read_bytes()
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors

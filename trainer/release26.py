@@ -7,11 +7,13 @@ import tempfile
 
 
 def suffix(mode):
+    if mode in ("sequence","sequence_verify"):
+        return "028"
     return "027" if mode in ("validated", "verify") else "026"
 
 
 def active(cache):
-    for version in ("027", "026"):
+    for version in ("028", "027", "026"):
         if (cache / ("active-" + version)).is_file():
             return version
     return None

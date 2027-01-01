@@ -7,7 +7,7 @@ from pathlib import Path
 
 import hybrid
 
-MODES = ("validated", "verify")
+MODES = ("validated", "verify", "sequence", "sequence_verify")
 
 
 def clean(t, w, kind, p, fresh=False):
@@ -142,9 +142,10 @@ def can_verify(t, w, kind, p, rules):
 
 class Verifier:
     """Optional local, blind second look. Persist completed reads separately for stop/resume."""
-    def __init__(self, t, args, emit, counts):
+    def __init__(self, t, args, emit, counts, detail=None):
         self.t, self.args, self.emit, self.counts = t, args, emit, counts
-        self.folder = Path(args.cache) / "verification-027"
+        self.detail = detail
+        self.folder = Path(args.cache) / ("verification-028" if detail is not None else "verification-027")
         self.folder.mkdir(exist_ok=True)
         args.acts, _ = t.load_acts(args.cache)
         args.hints, args.retry_unknown, args.shortcut = {}, True, False
@@ -157,6 +158,9 @@ class Verifier:
         self.pool = defaultdict(dict)
         self.sources = sources
         for sample, p in results:
+            if (getattr(self,"engine",None) and p and p[0] in hybrid.ORAL
+                    and self.engine.model(sample.source).predict(sample.row) not in (None,p[0])):
+                continue
             if (sample.old == "unknown" and can_verify(self.t, sample.row, sample.kind, p, rules)
                     and decide(self.t, sample.row, sample.kind, p, rules, sample.old, "validated")[0]):
                 self.pool[p[0]].setdefault((sample.source, int(sample.row["start"]//12)), sample)
@@ -197,7 +201,7 @@ class Verifier:
             stats["unavailable"] += sum(map(len, todo.values()))
         return not self.guard[label]["errors"]
 
-    def read(self, data, w, label):
+    def read(self, data, w, label, cached_only=False):
         t, args = self.t, self.args
         if self.data is not data:
             self.data = data
@@ -220,22 +224,48 @@ class Verifier:
         identity = [1, self.key, self.video, start, end, args.motion_points, args.no_system]
         key = hashlib.sha256(json.dumps(identity, default=str).encode()).hexdigest()
         path = self.folder/(key+".json")
+        prior = self.folder.parent/"verification-027"/path.name
+        if self.detail is not None and not path.exists() and prior.is_file():
+            read_path = prior
+        else:
+            read_path = path
         try:
-            record = json.loads(path.read_bytes())
+            record = json.loads(read_path.read_bytes())
             answer = record["answer"] if record["id"] == key else None
             if not isinstance(answer, dict) or answer.get("vision_key") != self.key:
                 answer = None
         except (OSError, ValueError, TypeError, KeyError):
             answer = None
+        if self.detail is not None:
+            import verify28
+            if verify28.incomplete(answer):
+                answer = None
         if answer is None:
+            if cached_only:
+                return "no_cached_read"
             self.counts["fresh_reads"] += 1
             self.emit(f"Verifying unknown {self.counts['fresh_reads']} in LM Studio · {t.fmt_time(start)}")
             args.vlm_level = 0
             answer = t.query_window(args, self.video, start, end, w.get("features"), list(args.acts))
+            if self.detail is not None and verify28.incomplete(answer):
+                self.detail["first_"+verify28.incomplete(answer)] += 1
+                # A coherent negative or changed activity is final, even at a lower frame count.
+                if not answer or (not answer.get("changed") and (answer.get("invalid")
+                                  or answer.get("act")==label and answer.get("frame_count")!=4)):
+                    self.detail["retry_attempts"] += 1
+                    answer = verify28.retry(t,args,self.video,w)
+                    if not verify28.incomplete(answer):
+                        self.detail["retry_complete"] += 1
+                if verify28.incomplete(answer):
+                    self.detail[verify28.incomplete(answer)] += 1
             if not answer or answer.get("invalid") or answer.get("frame_count") != 4:
                 return "read_incomplete"
             answer.update(vision_key=self.key)
             t.write_json(str(path), dict(id=key, answer=answer))
         else:
             self.counts["reused_reads"] += 1
-        return "verified" if fresh_ok(t, w, answer, label) else "not_confirmed"
+        if fresh_ok(t, w, answer, label):
+            return "verified"
+        if self.detail is not None:
+            self.detail[verify28.diagnose(t,w,answer,label)] += 1
+        return "not_confirmed"

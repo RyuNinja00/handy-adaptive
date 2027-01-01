@@ -12,6 +12,7 @@ import numpy as np
 import hybrid
 import personal as prev
 import visual
+import sequence28
 import recovery27 as recovery_rules
 
 
@@ -264,11 +265,16 @@ def decide(t, w, kind, p, rules, old, mode):
 
 
 def audit(t, samples, check, mode):
-    """Outer test recordings never participate in fitting or threshold selection."""
+    """Global fits exclude test recordings. Local retrieval excludes guarded time blocks."""
     out = dict(tested=0, changed=0, before=0, after=0, gained=0, lost=0,
                unresolved=0, accepted_errors=0, abstained=0, per_label={})
     if mode in recovery_rules.MODES:
         out.update(unknowns=0, validation_errors=Counter(), comparison={key: dict(filled=0, errors=0) for key in ("v26", "v27")})
+    sequence = mode in sequence28.MODES
+    if sequence:
+        out.update(sequence_errors=Counter(), sequence_routes=Counter(), depth=Counter(tested=0, correct=0, errors=0, skipped=0))
+        out["comparison"]["v28"] = dict(filled=0,errors=0)
+        anchors = sequence28.Anchors(samples)
     sources = sorted({s.source for s in samples})
     if len(sources) < 3:
         return out
@@ -279,11 +285,18 @@ def audit(t, samples, check, mode):
         test = [s for s in samples if s.source in held and s.old]
         if not test:
             continue
-        rules = calibrate(t, list(trials(train, check)), mode)
+        inner = list(trials(train, check))
+        rules = calibrate(t, inner, mode)
+        engine = sequence28.Engine(t, inner) if sequence else None
         head = Head(train)
         for j in range(0, len(test), 256):
             rows = test[j:j+256]
             for s, p in zip(rows, head.predict(np.stack([s.x for s in rows]))):
+                if sequence and s.label in hybrid.ORAL:
+                    depth = out["depth"]
+                    depth["tested"] += 1
+                    vote = engine.depth.predict(s.row)
+                    depth["skipped" if vote is None else "correct" if vote==s.label else "errors"] += 1
                 blocked, route = decide(t, s.row, s.kind, p, rules, s.old, mode)
                 y = s.old if blocked else p[0]
                 if mode in recovery_rules.MODES and s.old == "unknown":
@@ -295,6 +308,17 @@ def audit(t, samples, check, mode):
                         if not skip:
                             out["comparison"][key]["filled"] += 1
                             out["comparison"][key]["errors"] += int(p[0] != s.label)
+                    if sequence:
+                        if blocked:
+                            extra, votes = engine.propose(s,p,anchors)
+                            if extra:
+                                blocked, y = [], p[0]
+                                out["sequence_routes"][extra] += 1
+                                if y != s.label:
+                                    out["sequence_errors"][extra] += 1
+                        if not blocked:
+                            out["comparison"]["v28"]["filled"] += 1
+                            out["comparison"]["v28"]["errors"] += int(y != s.label)
                 out["tested"] += 1
                 out["changed"] += y != s.old
                 out["before"] += s.old == s.label
@@ -348,12 +372,23 @@ class Personal26(prev.Personal):
         self.report.update(version=4, mode=mode, blockers={}, evidence_counts=Counter())
         self.admitted = {}
         self.verifier = None
+        self.engine = None
+        self.sequence = mode in sequence28.MODES
+        self.last_data = None
         if mode in recovery_rules.MODES:
             self.report.update(release="0.27", routes=Counter(), verification=Counter())
 
+        if self.sequence:
+            self.report.update(release="0.28", retention={}, verification_detail=Counter())
+
     def annotate(self, data, i):
+        extra = {}
+        if self.sequence:
+            if data is not self.last_data:
+                self.last_data, self.span = data, sequence28.span(data)
+            extra.update(_context=sequence28.context(self.t,data["windows"],i), _span=self.span)
         return dict(data["windows"][i], _neighbors=neighbors(self.t, data["windows"], i),
-                    _video=data["video"], _recording=data.get("fingerprint") or self.t.stored_fingerprint(data))
+                    **extra, _video=data["video"], _recording=data.get("fingerprint") or self.t.stored_fingerprint(data))
 
     def fit(self, files):
         self.emit("Reading checked examples and cached features")
@@ -381,11 +416,22 @@ class Personal26(prev.Personal):
         # Keep the pre-veto errors in the report instead of hiding misses.
         for name in self.report["audit"].get("validation_errors", {}):
             labels[name]["validated"].update(eligible=False, veto=True)
+        if self.sequence:
+            self.engine = sequence28.Engine(self.t,results)
+            for route in self.report["audit"]["sequence_errors"]:
+                self.engine.rules[route].update(eligible=False, veto=True)
+            self.report.update(sequence_rules=self.engine.rules, weights=self.engine.weights)
+            for route,rule in self.engine.rules.items():
+                if rule["eligible"]:
+                    for label in rule["labels"]:
+                        labels[label].setdefault("sequence_routes",[]).append(route)
+            if self.verifier:
+                self.verifier.engine = self.engine
         if self.verifier:
             self.verifier.prepare(results, labels, self.sources, decide, self.report)
         self.report.update(labels=labels, eligible=[name for name, r in labels.items()
                            if r["eligible"] or self.mode != "strict" and r["recovery"]["eligible"]
-                           or r.get("validated", {}).get("eligible")])
+                           or r.get("validated", {}).get("eligible") or r.get("sequence_routes")])
         self.folds = {src: i % 5 for i, src in enumerate(sorted({s.source for s in samples}))}
 
     def admits(self, w, label):
@@ -416,14 +462,15 @@ class Personal26(prev.Personal):
         while batch := list(islice(items, 256)):
             self.check()
             X = np.stack([x for _, _, x in batch])
-            for (i, kind, _), pred, near in zip(batch, head.predict(X), prev.local_matches(local, X)):
-                guesses[i] = kind, pred, near
+            for (i, kind, x), pred, near in zip(batch, head.predict(X), prev.local_matches(local, X)):
+                guesses[i] = kind, pred, near, x
         changes, hints, review = {}, [], []
         errors = {(m["actual"], m["proposed"]) for m in self.report["confusions"][:12]}
-        for i, (kind, p, near) in guesses.items():
+        for i, (kind, p, near, x) in guesses.items():
             raw = rows[i]
             old = raw["act"]
-            w = dict(raw, _neighbors=neighbors(self.t, rows, i))
+            w = self.annotate(data,i) if self.sequence else dict(raw, _neighbors=neighbors(self.t, rows, i))
+            votes = {}
             label = p[0] if p else None
             why, route = decide(self.t, w, kind, p, self.report["labels"], old, self.mode)
             hard, weak = evidence(self.t, w, label) if label else ([], [])
@@ -434,7 +481,15 @@ class Personal26(prev.Personal):
             verification = None
             if self.mode in recovery_rules.MODES and not self.preview and old == "unknown":
                 self.counts["unknowns"] += 1
-                if (why and not {"local_disagreement", "neighbor_disagreement"}.intersection(why)
+                if self.engine and why and not {"local_disagreement","neighbor_disagreement"}.intersection(why):
+                    sample = prev.Check(src,"",x,w,old,kind)
+                    extra, votes = self.engine.propose(sample,p)
+                    if extra:
+                        why,route = [],extra
+                opposing_depth = self.sequence and label in hybrid.ORAL and votes.get("depth",label)!=label
+                if why and opposing_depth:
+                    why.insert(0,"depth_disagreement")
+                if (why and not opposing_depth and not {"local_disagreement", "neighbor_disagreement"}.intersection(why)
                         and recovery_rules.can_verify(self.t, w, kind, p, self.report["labels"])):
                     self.counts["candidates"] += 1
                     if self.verifier:
@@ -447,6 +502,11 @@ class Personal26(prev.Personal):
                     else:
                         verification = "ready_to_verify"
                 if not why:
+                    if (self.sequence and self.verifier and route!="verified"
+                            and recovery_rules.can_verify(self.t,w,kind,p,self.report["labels"])
+                            and self.verifier.read(data,w,label,cached_only=True)=="verified"):
+                        verification = "verified"
+                        self.report["verification_detail"]["also_verified"] += 1
                     self.report["routes"][route] += 1
             if self.preview:
                 why = ["suggestion_only"]
@@ -457,7 +517,7 @@ class Personal26(prev.Personal):
                 changes[visual.bounds(w)] = label
                 self.counts["filled" if old == "unknown" else "replaced"] += 1
                 self.report["decisions"].append(dict(source=Path(path).name, start=w["start"], end=w["end"],
-                    original=old, label=label, reason=route, margin=p[1]))
+                    original=old, label=label, reason=route, margin=p[1], **({"votes": votes, "verified": verification=="verified"} if self.sequence else {})))
             elif kind != "missing":
                 if near:
                     candidate, origin = near[0], "same video"
@@ -480,7 +540,9 @@ class Personal26(prev.Personal):
                         neighbor=w["_neighbors"], local=near[0] if near else None,
                         review_conflict=self.t.inference_conflict(w, candidate) if candidate else None)
             if self.mode in recovery_rules.MODES:
-                hint.update(release="0.27", verification=verification, route=route if not why else None)
+                hint.update(release=self.report["release"], verification=verification, route=route if not why else None)
+            if self.sequence:
+                hint["votes"] = votes
             hints.append(hint)
             if why and candidate:
                 priority = (3 + 2*((old, candidate) in errors or (candidate, old) in errors)
@@ -489,6 +551,8 @@ class Personal26(prev.Personal):
                             + int(bool(weak)) + int("local_disagreement" in why))
                 if self.mode in recovery_rules.MODES and old == "unknown":
                     priority += 8 if "unknown_validation" in why else 4 if verification else 0
+                if self.sequence and "depth_disagreement" in why:
+                    priority += 6
                 review.append((priority, hint))
         self.hints[sid] = hints
         picked = []
@@ -506,10 +570,10 @@ def run(t, cache, memory, emit, extract=None, folder=None, taste=None,
     import release26
     revision = release26.inputs(t, cache, taste)
     model = Personal26(t, memory, emit, extract, folder, mode, background is not None)
-    if mode == "verify" and background is None:
+    if mode in ("verify","sequence_verify") and background is None:
         if verify_args is None:
             raise ValueError("Choose a local vision model for verification.")
-        model.verifier = recovery_rules.Verifier(t, verify_args, emit, model.counts)
+        model.verifier = recovery_rules.Verifier(t, verify_args, emit, model.counts, model.report.get("verification_detail"))
     if background is not None:
         files = sorted(t.analysis_files(str(cache)).values())
         model.fit(files)
@@ -520,10 +584,23 @@ def run(t, cache, memory, emit, extract=None, folder=None, taste=None,
         return
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         out = Path(tmp)/"candidate.json"
+        if model.sequence:
+            previous = cache.parent/"motion_library.personal-028.json"
+            if previous.is_file():
+                out.write_bytes(previous.read_bytes())
         t.build(SimpleNamespace(analyses=[str(cache)], out=str(out), min_confidence=.5,
                                 max_motifs=60, ignore=None, taste=taste, summary_url="",
                                 summary_model="", model="", api_key="", consensus=True, refiner=model))
         report = model.report
+        if model.sequence:
+            picked = {(d["source"].removesuffix(".analysis.json"),d["start"],d["end"]):d
+                      for d in report["decisions"]}
+            for name, hints in model.hints.items():
+                for hint in hints:
+                    decision = picked.get((name,hint["start"],hint["end"]))
+                    if decision:
+                        hint["retained"] = bool(decision.get("retained"))
+                        hint["verified"] = decision["verified"]
         report["queue"] = sorted(report["queue"], key=lambda q: (-q["priority"], q["rank"], q["video"]))[:12]
         model.check()
         if release26.inputs(t, cache, taste) != revision:

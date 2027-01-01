@@ -1797,6 +1797,10 @@ def build(args):
     consensus = getattr(args, "consensus", False)
     additions = {}
     refiner = getattr(args, "refiner", None)
+    sequence = getattr(refiner,"sequence",False)
+    if sequence:
+        import sequence28
+        recovered_rows = {}
     if refiner:
         import visual
         refiner.fit(sorted(files))
@@ -1811,6 +1815,9 @@ def build(args):
         if refiner:
             refiner.emit(f"Checking saved predictions · video {file_number} of {len(files)}")
             changes = refiner.apply(path, a)
+            if sequence and changes:
+                decisions = refiner.report["decisions"][-len(changes):]
+                recovered_rows = {visual.bounds(d):d for d in decisions}
             for w in a["windows"]:
                 label = changes.get(visual.bounds(w))
                 if (label and w.get("source") in ("vlm", "none")
@@ -1832,7 +1839,13 @@ def build(args):
         excluded = [(w["start"] * 1000, w["end"] * 1000) for w in sure if w["act"] in ignore]
         segments = merge_windows(sure, ignore)
         if personal:
-            segments.extend(merge_windows(personal, ignore))
+            if sequence:
+                # One recovered decision per phrase. Never borrow motion from a neighbor.
+                for w in personal:
+                    w["_decision"] = recovered_rows[visual.bounds(w)]
+                    segments.extend(merge_windows([w],ignore))
+            else:
+                segments.extend(merge_windows(personal, ignore))
         if consensus:
             segments.extend(consensus_segments(a["windows"], ignore, additions, args.min_confidence))
         for seg in segments:
@@ -1918,7 +1931,7 @@ def build(args):
         # the chat AI reads this: your definition first, so it knows when to use the act
         entry["description"] = (definition + (" Seen in training: " + observed if observed else "")).strip() if definition else observed
         # phrases: cut per segment, seeded so their IDs (and your ratings of them) never change
-        pools = {}
+        pools, recovered, confirmed = {}, [], set()
         for src, s in segs:
             seg_rng = random.Random(f"{src}@{s['start']}")
             motifs = cut_motifs(s, src, seg_rng)
@@ -1926,8 +1939,21 @@ def build(args):
                 for motif in motifs:
                     tag = hashlib.sha256(json.dumps([act, motif["start"], motif["strokes"]]).encode()).hexdigest()[:16]
                     motif["id"] += "~auto-" + tag
+            if sequence and s.get("refined"):
+                recovered.extend(motifs)
+                s["_decision"]["phrases"] = [m["id"] for m in motifs]
+                if s["_decision"]["verified"]:
+                    confirmed.update(s["_decision"]["phrases"])
             pools.setdefault(src, []).extend(motifs)
         entry["motifs"], entry["_stats"] = choose_motifs(act, pools, args.max_motifs, previous.get(act, []), ratings, finishers)
+        if sequence and recovered:
+            entry["motifs"] = sequence28.retain(entry["motifs"], recovered, args.max_motifs,
+                                                ratings, finishers, previous.get(act,[]), confirmed)
+            selected = {m["id"] for m in entry["motifs"]}
+            for _, seg in segs:
+                if seg.get("refined"):
+                    d = seg["_decision"]
+                    d["retained"] = bool(selected.intersection(d["phrases"]))
         lib["acts"][act] = entry
 
     stats = {a: e.pop("_stats") for a, e in lib["acts"].items()}
@@ -1939,6 +1965,8 @@ def build(args):
         print(f"Consensus: {sum(additions.values())} eligible windows, {extra_seconds:.2f} usable seconds added.")
     if refiner:
         refiner.check()
+        if sequence:
+            sequence28.finalize(refiner.report)
         lib["refinement"] = {k: v for k, v in refiner.report.items() if k not in ("decisions", "queue", "blocked")}
     # Publish only complete files, including the one-step backup.
     dest = os.path.abspath(args.out)
@@ -2224,7 +2252,7 @@ def taste_marks(source_id, root):
     if not ratings and not finishers:
         return []
     lengths = {}
-    for filename in ("motion_library.personal-027.json", "motion_library.personal-026.json", "motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
+    for filename in ("motion_library.personal-028.json", "motion_library.personal-027.json", "motion_library.personal-026.json", "motion_library.personal.json", "motion_library.adaptive.json", "motion_library.refined.json", "motion_library.consensus.json", "motion_library.json"):
         try:
             with open(os.path.join(root, filename), encoding="utf-8") as f:
                 for e in json.load(f).get("acts", {}).values():

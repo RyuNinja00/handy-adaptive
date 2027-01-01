@@ -1,5 +1,19 @@
 # Behavior review
 
+## 0.28.0 opt-in sequence recovery
+
+Built from dev/trainer-recovery-027. Both new modes work only on unknowns. Previous modes remain selectable. The original analysis, manual reviews, category definitions, model weights, provider settings and physical controls are unchanged.
+
+- Seven-window context uses original model observations only. It stops at a gap, hold, invalid answer or recorded activity switch. A strong opposing immediate neighbor blocks a sequence decision.
+- A separate binary ridge classifier uses equally weighted recording and label groups, original depth observations, absolute and normalized script motion. It can disagree or abstain. An oral inference needs direct focused evidence and motion support. A conflicting depth vote prioritizes manual review over a new verification request.
+- Channel weights come from source-excluded predictions with a neutral prior and one outcome per twelve-second block. A single wrong observation fails its block. Calibration requires at least ten error-free blocks on previously unknown checks across two or more recordings for each route, plus support for the specific label in two recordings. A wrong outer decision disables that route. The displayed replay precedes that veto and the final nearby-check veto.
+- Same-video retrieval uses two distinct blocks of manually checked visual matches. The entire target block plus six seconds on each side is excluded. Global models exclude the entire test source group. A rejected first read that contradicts its own contact tokens can be corrected for posture only with supporting specialist, strong global and local or temporal evidence. A focused posture conflict, valid opposing contact decision, changed activity or second read cannot use that exception. Local retrieval is a personalized test, so coverage does not generalize to unchecked videos.
+- Local verification reuses exact media/model/settings matches across 0.27 and 0.28. Incomplete reads can retry once on shifted frames. The retry receives no proposed label. Real disagreements, unavailable media and retry outcomes are counted separately. The fresh-read gate and blind spot checks stay in effect.
+- Sampling reserves up to one fifth of ordinary slots for recovered motion when space permits. Verified patterns get priority, then source diversity and motion variation. Positive ratings and finishers are protected. Rejected phrases stay excluded. The report shows usable and retained counts by category.
+- Offline regression runs in a temporary copy. The local export tool writes only allowlisted evidence and derived features. Generated test fixtures cover cache overlays, timing isolation, disagreement, stop behavior, review and publication. No private examples are bundled.
+
+Save to motion_library.personal-028.json after review. Roll back by importing an earlier library and selecting its evidence option. New reports, staged files and verification entries use the 028 suffix. Keep the original cache and .hybrid directory.
+
 ## 0.27.0 opt-in unknown recovery
 
 - Built on dev/trainer-learning-026. Strict and Corroborated still use their original modes, reports and outputs. No changes to device controls, provider defaults, prompts, specialist weights, private environment or analysis schemas.

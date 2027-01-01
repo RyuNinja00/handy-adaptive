@@ -367,7 +367,7 @@ class Desktop:
             time.sleep(.4)
             try:
                 version = release26.active(CACHE)
-                job = dict(action="preview",v26=bool(version),folder="",model="",key="",device="cpu",window=3,
+                job = dict(action="preview",v26=bool(version),mode="sequence" if version=="028" else "strict",folder="",model="",key="",device="cpu",window=3,
                            fast=False,no_system=False,recheck=False,stop=str(self.stop),temp=str(temp))
                 env = dict(os.environ,PYTHONUTF8="1")
                 env.pop("VLM_API_KEY",None)
@@ -506,10 +506,10 @@ class Desktop:
                     raise ValueError("Choose a saved video first.")
             if action in ("stage26","publish26"):
                 mode = obj.get("mode","strict")
-                if mode not in ("strict","supported","validated","verify"):
+                if mode not in ("strict","supported","validated","verify","sequence","sequence_verify"):
                     raise ValueError("Choose a recovery mode.")
                 job.update(mode=mode, digest=obj.get("digest"),
-                           key=key if mode=="verify" and action=="stage26" else "")
+                           key=key if mode in ("verify","sequence_verify") and action=="stage26" else "")
                 if action == "publish26" and (not self.refinement or self.refinement.get("stale")
                         or mode != self.refinement.get("mode") or not self.refinement.get("staged") or job["digest"] != self.refinement.get("digest")):
                     raise ValueError("Run Preview changes again first.")
@@ -617,7 +617,7 @@ class Desktop:
                 return self.update("Saved "+dest.name+". Earlier libraries are unchanged.",100,"built")
             if action in ("personal", "stage26"):
                 job.update(no_system=False,fast=False,taste=taste)
-                if action == "stage26" and job["mode"] == "verify":
+                if action == "stage26" and job["mode"] in ("verify","sequence_verify"):
                     self.check_vision(job)
                 else:
                     job["key"] = ""
@@ -629,6 +629,8 @@ class Desktop:
                 report = json.loads((CACHE/(f"personal-{version}.json" if modern else "personal.json")).read_bytes())
                 if modern:
                     (CACHE/f"active-{version}").touch()
+                if not modern or version != "028":
+                    (CACHE/"active-028").unlink(missing_ok=True)
                 if not modern or version == "026":
                     (CACHE/"active-027").unlink(missing_ok=True)
                 if not modern:

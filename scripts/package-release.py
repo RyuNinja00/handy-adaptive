@@ -29,9 +29,9 @@ def package(name, files):
 marinara = dist / "marinara"
 package("handy-adaptive-marinara.zip", [(p.relative_to(marinara).as_posix(), p)
                                         for p in marinara.rglob("*") if p.is_file()])
-desktop = ["Start Trainer.bat", "START HERE.txt", "trainer/desktop.html", "trainer/desktop.py"]
+desktop = ["Start Trainer.bat", "Export test data.bat", "START HERE.txt", "trainer/desktop.html", "trainer/desktop.py"]
 paths = desktop + ["index.js", "synth.js", "charstyle.js", "style.css", "manifest.json", "README.md",
-         "TRAINING.md", "Hybrid.bat", "trainer/hybrid_setup.py", "trainer/hybrid.py", "trainer/specialist.py", "trainer/visual.py", "trainer/refine.py", "trainer/adaptive.py", "trainer/personal.py", "trainer/learning26.py", "trainer/recovery27.py", "trainer/release26.py",
+         "TRAINING.md", "Hybrid.bat", "trainer/hybrid_setup.py", "trainer/hybrid.py", "trainer/specialist.py", "trainer/visual.py", "trainer/refine.py", "trainer/adaptive.py", "trainer/personal.py", "trainer/learning26.py", "trainer/recovery27.py", "trainer/sequence28.py", "trainer/verify28.py", "trainer/regression28.py", "trainer/release26.py",
          "Train.bat", "Recheck.bat", "Benchmark.bat", "train.command", "trainer/trainer.py", "trainer/review.html",
          "docs/USER_GUIDE.md", "docs/MARINARA.md"]
 package(f"handy-adaptive-v{version}.zip", [("handy-adaptive/" + p, root / p) for p in paths])

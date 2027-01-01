@@ -13,7 +13,17 @@
 
 ### Personal classifier
 
-**Updating an existing Windows trainer.** Save your edits and exit. Back up the installation. Extract the 0.27.0 trainer ZIP and copy the contents of its Handy Trainer folder into your existing one. Keep `handy_cache` (including `visual.sqlite3`) and `.hybrid`. Alternatively extract separately, copy the cache and install the classifier via **Advanced options → Install / repair** if needed. Confirm the version beside Exit. No extension update is required.
+**Updating an existing Windows trainer.** Save your edits and exit. Back up the installation. Extract the 0.28.0 trainer ZIP and copy the contents of its Handy Trainer folder into your existing one. Keep `handy_cache` (including `visual.sqlite3`) and `.hybrid`. Alternatively extract separately, copy the cache and install the classifier via **Advanced options → Install / repair** if needed. Confirm the version beside Exit. No extension update is required.
+
+**Sequence recovery in 0.28**
+
+1. In step 4 select **Sequence recovery · offline · 0.28** and click **Preview changes**. Leave richer features off for a first pass. Saved rich features are reused. Manual labels and previously accepted predictions stay in place.
+2. Read the comparison for previously unknown checks. It shows correct recoveries, errors and abstentions before final vetoes. The global model excludes the test recording. The local comparison can retrieve distant manual checks in that recording. Results on reviewed material can differ from unreviewed intervals. The older fixed comparison measures proposals before recovery.
+3. Expand **Selected intervals** to spot-check the new labels. In Review labels choose **Retained recoveries · 0.28** to isolate sampled changes. The retention count tells you how many selected windows contributed actual phrases to the capped library. Save any corrected rows in Review labels, then preview again. Background suggestions alone never update an export.
+4. Optionally connect the original videos and choose your vision model in step 2. **Sequence recovery + verify in LM Studio · 0.28** runs the offline pass too. Matching completed 0.27 reads are reused. A missing or malformed response gets one additional blind attempt on four shifted frames. A valid disagreement is final for that read. Results are cached in `verification-028`. Verification spot checks are separate from the offline comparison.
+5. **Save 0.28 library** writes `motion_library.personal-028.json` beside the launcher. Import this file into Handy Adaptive. The preceding 0.28 file gets a `.previous` backup. To roll back, import your older library or select the original mode. Keep your cache and installed weights in place.
+
+**Optional regression data.** Exit the trainer and run `Export test data.bat`. The local `Trainer-test-data.zip` includes pseudonymous labels for custom acts, built-in labels, motion, timing, classifier evidence and derived image features. Treat it as private. It excludes video files, original names, notes, keys and profiles. No upload occurs. It is a test fixture only. For a local comparison without exporting, run `.hybrid\venv\Scripts\python.exe trainer\regression28.py --test handy_cache` from the trainer folder.
 
 **Recover unknowns in 0.27**
 

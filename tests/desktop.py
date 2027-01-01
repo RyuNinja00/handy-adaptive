@@ -242,8 +242,9 @@ def check_page(package, videos, url):
             assert (package/"motion_library.personal-026.json").read_bytes()==(package/"handy_cache/preview-026.library").read_bytes()
             assert p.is_disabled("#publish26")
             old=(package/"motion_library.personal-026.json").read_bytes()
-            for policy in ("validated","verify"):
-                if policy=="verify":
+            for policy in ("validated","verify","sequence","sequence_verify"):
+                ver = "028" if policy.startswith("sequence") else "027"
+                if policy.endswith("verify"):
                     p.fill("#key",KEY)
                     p.click("#retry")
                     p.wait_for_function("document.querySelector('#model').value==='local-vision'")
@@ -252,12 +253,12 @@ def check_page(package, videos, url):
                 p.wait_for_function("!state.busy && !pending && (state.state==='error'||state.refinement?.staged)")
                 assert "Preview ready" in p.inner_text("#message"),p.inner_text("#message")
                 assert p.is_visible("#recoverySummary")
-                assert "Save 0.27 library" in p.inner_text("#publish26")
+                assert f"Save 0.{ver[1:]} library" in p.inner_text("#publish26")
                 p.click("#publish26")
                 p.wait_for_function("!state.busy && !pending && (state.state==='error'||!state.refinement?.staged)")
-                assert "Saved motion_library.personal-027.json" in p.inner_text("#message"),p.inner_text("#message")
+                assert f"Saved motion_library.personal-{ver}.json" in p.inner_text("#message"),p.inner_text("#message")
                 assert (package/"motion_library.personal-026.json").read_bytes()==old
-                assert (package/"motion_library.personal-027.json").read_bytes()==(package/"handy_cache/preview-027.library").read_bytes()
+                assert (package/f"motion_library.personal-{ver}.json").read_bytes()==(package/f"handy_cache/preview-{ver}.library").read_bytes()
         p.set_viewport_size(dict(width=375, height=760))
         assert p.evaluate("document.body.scrollWidth <= window.innerWidth")
         assert not errors, errors
